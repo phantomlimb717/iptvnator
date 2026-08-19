@@ -19,4 +19,11 @@ export interface ExternalPlayerSession {
     canClose: boolean;
     /** Exact failed replacement displaced by this restored live session. */
     restoredFromSessionId?: string;
+    /**
+     * True when this VLC session's video is reparented into the app window
+     * (`--drawable-xid`) rather than shown in VLC's own OS window. Always
+     * false/absent for MPV. Drives whether the renderer mounts the embedded
+     * viewport that reserves screen space and reports bounds back.
+     */
+    embedded?: boolean;
 }

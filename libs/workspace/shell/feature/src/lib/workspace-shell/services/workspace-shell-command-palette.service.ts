@@ -46,11 +46,14 @@ export class WorkspaceShellCommandPaletteService {
             return;
         }
 
-        const embeddedMpvSupportLoad =
-            this.playerCommands.ensureEmbeddedMpvSupportLoaded();
-        if (embeddedMpvSupportLoad) {
+        const supportLoads = [
+            this.playerCommands.ensureEmbeddedMpvSupportLoaded(),
+            this.playerCommands.ensureEmbeddedVlcSupportLoaded(),
+        ].filter((load): load is Promise<void> => load !== undefined);
+
+        if (supportLoads.length > 0) {
             this.commandPaletteOpening = true;
-            void embeddedMpvSupportLoad.finally(() => {
+            void Promise.all(supportLoads).finally(() => {
                 this.commandPaletteOpening = false;
                 this.openResolvedCommandPalette(ctx, initialQuery);
             });

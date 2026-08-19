@@ -26,6 +26,7 @@ import { SettingsAppUpdateFacade } from './settings-app-update.facade';
 import { SettingsBackupSectionComponent } from './settings-backup-section.component';
 import { SettingsDashboardSectionComponent } from './settings-dashboard-section.component';
 import { SettingsEmbeddedMpvFacade } from './settings-embedded-mpv.facade';
+import { SettingsEmbeddedVlcFacade } from './settings-embedded-vlc.facade';
 import { SettingsEpgFacade } from './settings-epg.facade';
 import { SettingsEpgSectionComponent } from './settings-epg-section.component';
 import { SettingsFormFacade } from './settings-form.facade';
@@ -93,6 +94,7 @@ export const SETTINGS_DEFAULT_SECTION = 'general';
         SettingsAppUpdateFacade,
         SettingsBackupFacade,
         SettingsEmbeddedMpvFacade,
+        SettingsEmbeddedVlcFacade,
         SettingsEpgFacade,
         SettingsFormFacade,
         SettingsPlaylistResetFacade,
@@ -107,6 +109,7 @@ export class SettingsComponent
     readonly appUpdate = inject(SettingsAppUpdateFacade);
     readonly backup = inject(SettingsBackupFacade);
     readonly embeddedMpv = inject(SettingsEmbeddedMpvFacade);
+    readonly embeddedVlc = inject(SettingsEmbeddedVlcFacade);
     readonly epg = inject(SettingsEpgFacade);
     readonly form = inject(SettingsFormFacade);
     readonly playlistReset = inject(SettingsPlaylistResetFacade);
@@ -148,6 +151,7 @@ export class SettingsComponent
     readonly players = computed(() =>
         buildSettingsPlayerOptions({
             supportsEmbeddedMpv: this.embeddedMpv.supported(),
+            supportsEmbeddedVlc: this.embeddedVlc.supported(),
             supportsManagedExternalPlayers: this.supportsManagedExternalPlayers,
         })
     );
@@ -229,6 +233,7 @@ export class SettingsComponent
         this.form.hydrateFromStore();
         this.form.bindDashboardControlsEnabledState();
         void this.embeddedMpv.load();
+        void this.embeddedVlc.load();
         this.appUpdate.checkAppVersion();
         this.appUpdate.init();
         void this.remoteControl.fetchLocalIpAddresses();

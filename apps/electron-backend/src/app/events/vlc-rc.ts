@@ -10,6 +10,7 @@ export function buildVlcEnqueueCommands(options: {
     origin?: string;
     headers?: Record<string, string>;
     startTime?: number;
+    isLive?: boolean;
 }): string[] {
     const inputOptions: string[] = [];
 
@@ -34,7 +35,16 @@ export function buildVlcEnqueueCommands(options: {
         inputOptions.length > 0
             ? `${options.url} ${inputOptions.join(' ')}`
             : options.url;
-    const commands = ['clear', `add ${inputLine}`];
+    // A reused instance keeps whatever repeat state its previous item left
+    // behind, so every switch must explicitly re-state it: a live channel
+    // needs `repeat on` to survive a stream drop/EOF, and a VOD/episode
+    // opened into the same instance needs `repeat off` or it would loop
+    // forever instead of stopping at the end.
+    const commands = [
+        `repeat ${options.isLive ? 'on' : 'off'}`,
+        'clear',
+        `add ${inputLine}`,
+    ];
     if (options.startTime && Number.isFinite(options.startTime)) {
         commands.push(`seek ${Math.floor(options.startTime)}`);
     }
@@ -160,8 +170,13 @@ export async function getVlcPlaybackSnapshot(
         10
     );
     if (Number.isNaN(time)) return null;
+    // Needed so the embedded VLC transport bar can render the correct
+    // play/pause icon; a third RC round-trip per 2s poll is cheap (local
+    // loopback TCP).
+    const playbackState = await getVlcPlaybackState(port);
     return {
         positionSeconds: time,
         durationSeconds: Number.isNaN(duration) ? null : duration,
+        paused: playbackState === 'paused',
     };
 }

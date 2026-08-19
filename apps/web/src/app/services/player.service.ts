@@ -78,6 +78,12 @@ export class PlayerService {
                 this.dialog.open(ExternalPlayerInfoDialogComponent);
             }
             return await this.openExternalPlayback(playback, 'vlc');
+        } else if (player === VideoPlayer.EmbeddedVlc) {
+            // Embedded VLC is still an external VLC process under the hood
+            // (RC-controlled, same launch context) — the only difference is
+            // the `embedded` flag, which makes the backend hand it a child
+            // X11 window instead of letting it open its own.
+            return await this.openExternalPlayback(playback, 'vlc', true);
         }
 
         return;
@@ -85,7 +91,8 @@ export class PlayerService {
 
     async openExternalPlayback(
         playback: ResolvedPortalPlayback,
-        player: ExternalPlayerName
+        player: ExternalPlayerName,
+        embedded = false
     ): Promise<ExternalPlayerSession | void> {
         const ipcEvent =
             player === 'mpv' ? OPEN_MPV_PLAYER : OPEN_VLC_PLAYER;
@@ -102,6 +109,7 @@ export class PlayerService {
                 headers: playback.headers,
                 contentInfo: playback.contentInfo,
                 startTime: playback.startTime,
+                ...(embedded ? { embedded: true } : {}),
             }
         );
     }

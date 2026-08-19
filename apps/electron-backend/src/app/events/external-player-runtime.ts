@@ -11,6 +11,8 @@ import { ExternalPlayerSessionRegistry } from './external-player-session-registr
 export interface ExternalPlaybackSnapshot {
     positionSeconds: number;
     durationSeconds: number | null;
+    /** VLC only (RC `status` query); absent for MPV. */
+    paused?: boolean;
 }
 
 export function traceExternalPlayer(message: string, payload?: unknown): void {
@@ -104,6 +106,7 @@ export function sendPlaybackPositionUpdate(
         sessionId,
         positionSeconds: snapshot.positionSeconds,
         durationSeconds: snapshot.durationSeconds,
+        ...(snapshot.paused !== undefined ? { paused: snapshot.paused } : {}),
         ...contentInfo,
     });
 }

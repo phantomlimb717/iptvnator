@@ -87,6 +87,58 @@ describe('ExternalPlayerSessionRegistry', () => {
         expect(registry.getActiveSessionId()).toBe(session.id);
     });
 
+    it('closeSessionIfLive closes a live session and runs its closer', async () => {
+        const close = jest.fn();
+        const session = registry.beginSession({
+            player: 'vlc',
+            title: 'Example',
+            streamUrl: 'https://example.com/video.m3u8',
+        });
+        registry.attachCloser(session.id, close);
+
+        await registry.closeSessionIfLive(session.id);
+
+        expect(close).toHaveBeenCalled();
+        expect(registry.getSession(session.id)?.status).toBe('closed');
+        expect(registry.getActiveSessionId()).toBeNull();
+    });
+
+    it('closeSessionIfLive is a no-op for null or an unknown id', async () => {
+        await expect(
+            registry.closeSessionIfLive(null)
+        ).resolves.toBeUndefined();
+        await expect(
+            registry.closeSessionIfLive('missing-id')
+        ).resolves.toBeUndefined();
+    });
+
+    it('closeSessionIfLive is a no-op when the session already closed or errored', async () => {
+        const closedSession = registry.beginSession({
+            player: 'mpv',
+            title: 'Closed',
+            streamUrl: 'https://example.com/closed.m3u8',
+        });
+        const close = jest.fn();
+        registry.attachCloser(closedSession.id, close);
+        await registry.closeSession(closedSession.id);
+        close.mockClear();
+
+        await registry.closeSessionIfLive(closedSession.id);
+        expect(close).not.toHaveBeenCalled();
+
+        const erroredSession = registry.beginSession({
+            player: 'mpv',
+            title: 'Errored',
+            streamUrl: 'https://example.com/errored.m3u8',
+        });
+        const erroredClose = jest.fn();
+        registry.attachCloser(erroredSession.id, erroredClose);
+        registry.markError(erroredSession.id, 'boom');
+
+        await registry.closeSessionIfLive(erroredSession.id);
+        expect(erroredClose).not.toHaveBeenCalled();
+    });
+
     it('marks runtime failures as errors without clearing the active id', () => {
         const session = registry.beginSession({
             player: 'mpv',

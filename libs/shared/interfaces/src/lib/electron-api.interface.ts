@@ -5,6 +5,7 @@ import {
     EmbeddedMpvSupport,
 } from './embedded-mpv-session.interface';
 import { ContentMetadataPatch } from './content-metadata.interface';
+import { EmbeddedVlcBounds, EmbeddedVlcSupport } from './embedded-vlc.interface';
 import { DownloadMetadataSnapshot } from './download-metadata.interface';
 import { EpgChannelMetadata } from './epg-channel-metadata.model';
 import { EpgProgram } from './epg-program.model';
@@ -715,7 +716,8 @@ export interface ElectronBridgeApi {
         origin?: string,
         contentInfo?: PlayerContentInfo,
         startTime?: number,
-        headers?: Record<string, string>
+        headers?: Record<string, string>,
+        embedded?: boolean
     ) => Promise<ExternalPlayerSession>;
     autoUpdatePlaylists: (
         playlists: Playlist[],
@@ -1152,6 +1154,10 @@ export interface ElectronBridgeApi {
      */
     attachEmbeddedMpvFrameView?: (sessionId: string) => Promise<boolean>;
     detachEmbeddedMpvFrameView?: () => void;
+    getEmbeddedVlcSupport: () => Promise<EmbeddedVlcSupport>;
+    setEmbeddedVlcBounds: (bounds: EmbeddedVlcBounds) => Promise<void>;
+    toggleEmbeddedVlcPause: () => Promise<void>;
+    seekEmbeddedVlc: (seconds: number) => Promise<void>;
     downloadsStart: (
         data: ElectronBridgeDownloadStartPayload
     ) => Promise<ElectronBridgeDownloadStartResult>;

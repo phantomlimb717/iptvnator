@@ -205,6 +205,7 @@ export function toInlinePlaybackPlayer(
         case VideoPlayer.EmbeddedMpv:
         case VideoPlayer.MPV:
         case VideoPlayer.VLC:
+        case VideoPlayer.EmbeddedVlc:
             return null;
     }
 }

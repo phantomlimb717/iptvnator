@@ -1,7 +1,42 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
-import { buildSettingsSectionNavItems } from './settings-options';
+import { VideoPlayer } from '@iptvnator/shared/interfaces';
+import {
+    buildSettingsPlayerOptions,
+    buildSettingsSectionNavItems,
+} from './settings-options';
+
+describe('buildSettingsPlayerOptions', () => {
+    it('offers Embedded VLC only when both managed external players and the X11 capability are available', () => {
+        const withBoth = buildSettingsPlayerOptions({
+            supportsEmbeddedMpv: false,
+            supportsEmbeddedVlc: true,
+            supportsManagedExternalPlayers: true,
+        });
+        expect(withBoth.map((option) => option.id)).toContain(
+            VideoPlayer.EmbeddedVlc
+        );
+
+        const withoutManagedExternal = buildSettingsPlayerOptions({
+            supportsEmbeddedMpv: false,
+            supportsEmbeddedVlc: true,
+            supportsManagedExternalPlayers: false,
+        });
+        expect(withoutManagedExternal.map((option) => option.id)).not.toContain(
+            VideoPlayer.EmbeddedVlc
+        );
+
+        const withoutX11 = buildSettingsPlayerOptions({
+            supportsEmbeddedMpv: false,
+            supportsEmbeddedVlc: false,
+            supportsManagedExternalPlayers: true,
+        });
+        expect(withoutX11.map((option) => option.id)).not.toContain(
+            VideoPlayer.EmbeddedVlc
+        );
+    });
+});
 
 /**
  * Every nav-item id must match a `@case ('...')` label in the settings page

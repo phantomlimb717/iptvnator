@@ -12,6 +12,7 @@ export enum VideoPlayer {
     EmbeddedMpv = 'embedded-mpv',
     MPV = 'mpv',
     VLC = 'vlc',
+    EmbeddedVlc = 'embedded-vlc',
     ArtPlayer = 'artplayer',
 }
 

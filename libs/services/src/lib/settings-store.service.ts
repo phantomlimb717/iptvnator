@@ -164,6 +164,14 @@ export const SettingsStore = signalStore(
                                 );
                             }
                         );
+                        void this.sanitizeEmbeddedVlcSelection().catch(
+                            (error) => {
+                                console.warn(
+                                    'Failed to verify embedded VLC support while loading settings.',
+                                    error
+                                );
+                            }
+                        );
                     }
                 })().catch((error) => {
                     settingsLoadPromise = undefined;
@@ -345,6 +353,46 @@ export const SettingsStore = signalStore(
                 } catch (error) {
                     console.warn(
                         'Failed to verify embedded MPV support; reverting to the default inline player.',
+                        error
+                    );
+                    await this.updateSettings({
+                        player: DEFAULT_SETTINGS.player,
+                    });
+                }
+            },
+
+            /**
+             * Mirrors `sanitizeEmbeddedMpvSelection` for the much smaller
+             * embedded VLC feature: no native addon to pre-warm, so there is
+             * no `scheduleEmbeddedVlcPrepare` equivalent — the X11
+             * capability probe is cheap and re-run at spawn time anyway.
+             */
+            async sanitizeEmbeddedVlcSelection() {
+                if (store.player() !== VideoPlayer.EmbeddedVlc) {
+                    return;
+                }
+
+                if (
+                    typeof window === 'undefined' ||
+                    !window.electron?.getEmbeddedVlcSupport
+                ) {
+                    await this.updateSettings({
+                        player: DEFAULT_SETTINGS.player,
+                    });
+                    return;
+                }
+
+                try {
+                    const support =
+                        await window.electron.getEmbeddedVlcSupport();
+                    if (!support.supported) {
+                        await this.updateSettings({
+                            player: DEFAULT_SETTINGS.player,
+                        });
+                    }
+                } catch (error) {
+                    console.warn(
+                        'Failed to verify embedded VLC support; reverting to the default inline player.',
                         error
                     );
                     await this.updateSettings({

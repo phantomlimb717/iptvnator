@@ -1,6 +1,11 @@
 import { ipcMain } from 'electron';
 import {
     CLOSE_EXTERNAL_PLAYER_SESSION,
+    EMBEDDED_VLC_SEEK,
+    EMBEDDED_VLC_SET_BOUNDS,
+    EMBEDDED_VLC_SUPPORT,
+    EMBEDDED_VLC_TOGGLE_PAUSE,
+    EmbeddedVlcBounds,
     PLAYBACK_SET_KEEP_AWAKE,
     PlayerContentInfo,
 } from '@iptvnator/shared/interfaces';
@@ -10,13 +15,20 @@ import {
     store,
     VLC_PLAYER_PATH,
 } from '../services/store.service';
+import { getEmbeddedVlcSupport } from '../services/embedded-vlc-support.util';
 import { normalizePlayerPathForStore } from './external-player-launch-context';
 import {
     externalPlayerSessions,
     traceExternalPlayer,
 } from './external-player-runtime';
 import { openMpvPlayer, setMpvReuseInstance } from './mpv-session.service';
-import { openVlcPlayer, setVlcReuseInstance } from './vlc-session.service';
+import {
+    openVlcPlayer,
+    seekEmbeddedVlc,
+    setEmbeddedVlcBounds,
+    setVlcReuseInstance,
+    toggleEmbeddedVlcPause,
+} from './vlc-session.service';
 
 export {
     buildExternalPlayerSpawnSpec,
@@ -94,7 +106,8 @@ ipcMain.handle(
         origin?: string,
         contentInfo?: PlayerContentInfo,
         startTime?: number,
-        headers?: Record<string, string>
+        headers?: Record<string, string>,
+        embedded?: boolean
     ) =>
         openVlcPlayer({
             url,
@@ -106,7 +119,21 @@ ipcMain.handle(
             contentInfo,
             startTime,
             headers,
+            embedded,
         })
+);
+
+ipcMain.handle(EMBEDDED_VLC_SUPPORT, async () => getEmbeddedVlcSupport());
+
+ipcMain.handle(
+    EMBEDDED_VLC_SET_BOUNDS,
+    async (_event, bounds: EmbeddedVlcBounds) => setEmbeddedVlcBounds(bounds)
+);
+
+ipcMain.handle(EMBEDDED_VLC_TOGGLE_PAUSE, async () => toggleEmbeddedVlcPause());
+
+ipcMain.handle(EMBEDDED_VLC_SEEK, async (_event, seconds: number) =>
+    seekEmbeddedVlc(seconds)
 );
 
 ipcMain.handle(

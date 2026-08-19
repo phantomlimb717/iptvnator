@@ -50,6 +50,10 @@ describe('PlayerService', () => {
         expect(service.isEmbeddedPlayer(VideoPlayer.EmbeddedMpv)).toBe(true);
         expect(service.isEmbeddedPlayer(VideoPlayer.MPV)).toBe(false);
         expect(service.isEmbeddedPlayer(VideoPlayer.VLC)).toBe(false);
+        // Embedded VLC is a variant of the external VLC launch (spawn +
+        // RC control), not an inline web-player application, so it is not
+        // "embedded" in this method's sense.
+        expect(service.isEmbeddedPlayer(VideoPlayer.EmbeddedVlc)).toBe(false);
     });
 
     it('does not open a dialog or IPC for embedded players', async () => {
@@ -129,5 +133,53 @@ describe('PlayerService', () => {
         );
         expect(dialog.open).not.toHaveBeenCalled();
         expect(result).toEqual(session);
+    });
+
+    it('opens embedded VLC as an external VLC launch with the embedded flag set', async () => {
+        const session: ExternalPlayerSession = {
+            id: 'session-3',
+            player: 'vlc',
+            status: 'opened',
+            title: 'Example Live',
+            streamUrl: 'https://example.com/live.m3u8',
+            startedAt: '2026-03-07T10:00:00.000Z',
+            updatedAt: '2026-03-07T10:00:00.000Z',
+            canClose: true,
+            embedded: true,
+        };
+        settingsStore.player.mockReturnValue(VideoPlayer.EmbeddedVlc);
+        dataService.sendIpcEvent.mockResolvedValue(session);
+
+        const result = await service.openResolvedPlayback({
+            streamUrl: 'https://example.com/live.m3u8',
+            title: 'Example Live',
+        });
+
+        expect(dataService.sendIpcEvent).toHaveBeenCalledWith(
+            'OPEN_VLC_PLAYER',
+            expect.objectContaining({
+                url: 'https://example.com/live.m3u8',
+                embedded: true,
+            })
+        );
+        // Unlike plain MPV/VLC, embedded VLC never shows the "opens outside
+        // the app" info dialog — its video renders inside the app window.
+        expect(dialog.open).not.toHaveBeenCalled();
+        expect(result).toEqual(session);
+    });
+
+    it('omits the embedded flag entirely for plain external playback', async () => {
+        dataService.sendIpcEvent.mockResolvedValue(undefined);
+
+        await service.openExternalPlayback(
+            {
+                streamUrl: 'https://example.com/live.m3u8',
+                title: 'Example Live',
+            },
+            'vlc'
+        );
+
+        const payload = dataService.sendIpcEvent.mock.calls[0][1];
+        expect(payload).not.toHaveProperty('embedded');
     });
 });

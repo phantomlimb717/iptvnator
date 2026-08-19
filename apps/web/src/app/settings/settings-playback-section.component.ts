@@ -67,6 +67,20 @@ export class SettingsPlaybackSectionComponent {
 
     isExternalPlayerSelected(): boolean {
         const player = this.form().value.player;
-        return player === VideoPlayer.MPV || player === VideoPlayer.VLC;
+        return (
+            player === VideoPlayer.MPV ||
+            player === VideoPlayer.VLC ||
+            player === VideoPlayer.EmbeddedVlc
+        );
+    }
+
+    /**
+     * Embedded VLC is a VLC variant, not a separate launch context — it uses
+     * the same `vlcPlayerPath`/`vlcPlayerArguments`/`vlcReuseInstance`
+     * settings, so those controls stay visible for it too.
+     */
+    isVlcPlayerFamilySelected(): boolean {
+        const player = this.form().value.player;
+        return player === VideoPlayer.VLC || player === VideoPlayer.EmbeddedVlc;
     }
 }

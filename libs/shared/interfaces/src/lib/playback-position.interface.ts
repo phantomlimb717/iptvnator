@@ -12,4 +12,6 @@ export interface PlaybackPositionData {
     playlistId?: string;
     updatedAt?: string;
     sessionId?: string;
+    /** Live external-player push only (e.g. embedded VLC transport bar). */
+    paused?: boolean;
 }

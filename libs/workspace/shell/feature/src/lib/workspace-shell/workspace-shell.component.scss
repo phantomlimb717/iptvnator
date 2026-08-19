@@ -64,12 +64,34 @@ app-workspace-shell-context-sidebar {
 }
 
 .workspace-content {
+    position: relative;
     min-width: 0;
     min-height: 0;
     overflow: auto;
     background: var(--app-content-bg, var(--mat-sys-surface));
     border-radius: 16px 0 0 0;
     box-shadow: -4px 8px 20px var(--app-content-shadow, rgba(0, 0, 0, 0.18));
+}
+
+// Absolutely positioned within .workspace-content (see
+// workspace-shell.component.html) so it covers exactly the routed content
+// area while an embedded VLC session is active — never the sidebar/header,
+// regardless of single-pane vs. two-pane layout.
+.workspace-embedded-vlc {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+}
+
+// Collapses to nothing so the existing ResizeObserver bounds sync inside
+// EmbeddedVlcViewportComponent picks up the (0,0) content box and shrinks
+// the reparented X11 video window down alongside it — reusing the same
+// plumbing that already keeps the window in sync on a real resize, rather
+// than adding a separate "hide the native window" code path. The RC
+// connection / position polling / audio all keep running; only the picture
+// (and its transport bar, which lives in the same component) disappears.
+.workspace-embedded-vlc--collapsed {
+    display: none;
 }
 
 

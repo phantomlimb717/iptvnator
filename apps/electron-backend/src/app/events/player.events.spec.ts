@@ -15,6 +15,12 @@ jest.mock('../app', () => ({
     },
 }));
 
+jest.mock('../services/app-log.service', () => ({
+    getVlcLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    getAppLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    installConsoleFileLogging: jest.fn(),
+}));
+
 jest.mock('../services/store.service', () => ({
     MPV_PLAYER_PATH: 'MPV_PLAYER_PATH',
     MPV_REUSE_INSTANCE: 'MPV_REUSE_INSTANCE',
@@ -30,6 +36,10 @@ jest.mock('../services/stalker-playback-context.service', () => ({
     getStalkerPlaybackContextHeaders: jest.fn(() => undefined),
 }));
 
+jest.mock('../services/embedded-vlc-support.util', () => ({
+    getEmbeddedVlcSupport: jest.fn(),
+}));
+
 import { ipcMain } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
@@ -39,6 +49,7 @@ import {
     VLC_PLAYER_PATH,
     VLC_REUSE_INSTANCE,
 } from '../services/store.service';
+import { getEmbeddedVlcSupport } from '../services/embedded-vlc-support.util';
 import {
     buildExternalPlayerSpawnSpec,
     buildPlayerArgsWithCustomArguments,
@@ -388,6 +399,28 @@ describe('player.events external player path settings', () => {
     });
 });
 
+describe('embedded VLC IPC handlers', () => {
+    it('EMBEDDED_VLC_SUPPORT delegates to getEmbeddedVlcSupport', async () => {
+        (getEmbeddedVlcSupport as jest.Mock).mockResolvedValue({
+            supported: true,
+            platform: 'linux',
+        });
+
+        const result = await getIpcMainHandler('EMBEDDED_VLC_SUPPORT')();
+
+        expect(result).toEqual({ supported: true, platform: 'linux' });
+    });
+
+    it('EMBEDDED_VLC_SET_BOUNDS delegates to setEmbeddedVlcBounds', async () => {
+        await expect(
+            getIpcMainHandler('EMBEDDED_VLC_SET_BOUNDS')(
+                {},
+                { x: 0, y: 0, width: 10, height: 10 }
+            )
+        ).resolves.toBeUndefined();
+    });
+});
+
 describe('openVlcPlayer', () => {
     beforeEach(() => {
         (spawn as unknown as jest.Mock).mockReset();
@@ -465,7 +498,24 @@ describe('buildVlcEnqueueCommands', () => {
     it('clears the playlist and adds the URL with no extra options', () => {
         expect(
             buildVlcEnqueueCommands({ url: 'http://stream.example/a.m3u8' })
-        ).toEqual(['clear', 'add http://stream.example/a.m3u8']);
+        ).toEqual([
+            'repeat off',
+            'clear',
+            'add http://stream.example/a.m3u8',
+        ]);
+    });
+
+    it('sends `repeat on` for live content so a reused instance re-plays on drop', () => {
+        expect(
+            buildVlcEnqueueCommands({
+                url: 'http://stream.example/a.m3u8',
+                isLive: true,
+            })
+        ).toEqual([
+            'repeat on',
+            'clear',
+            'add http://stream.example/a.m3u8',
+        ]);
     });
 
     it('attaches per-input HTTP options inline with the add command', () => {
@@ -477,8 +527,9 @@ describe('buildVlcEnqueueCommands', () => {
             headers: { 'X-Token': 'abc' },
         });
 
-        expect(commands[0]).toBe('clear');
-        expect(commands[1]).toBe(
+        expect(commands[0]).toBe('repeat off');
+        expect(commands[1]).toBe('clear');
+        expect(commands[2]).toBe(
             'add http://stream.example/a.m3u8 :http-user-agent=Custom/1.0 :http-referrer=https://referer.example :http-header=X-Token: abc :meta-title=Channel One'
         );
     });
@@ -489,7 +540,7 @@ describe('buildVlcEnqueueCommands', () => {
             origin: 'https://origin.example',
         });
 
-        expect(commands[1]).toContain(':http-referrer=https://origin.example');
+        expect(commands[2]).toContain(':http-referrer=https://origin.example');
     });
 
     it('appends a seek command when startTime is provided', () => {
@@ -499,6 +550,7 @@ describe('buildVlcEnqueueCommands', () => {
         });
 
         expect(commands).toEqual([
+            'repeat off',
             'clear',
             'add http://stream.example/a.m3u8',
             'seek 42',
@@ -511,7 +563,7 @@ describe('buildVlcEnqueueCommands', () => {
             headers: { 'X-Empty': '   ', 'X-Real': 'value' },
         });
 
-        expect(commands[1]).toContain(':http-header=X-Real: value');
-        expect(commands[1]).not.toContain('X-Empty');
+        expect(commands[2]).toContain(':http-header=X-Real: value');
+        expect(commands[2]).not.toContain('X-Empty');
     });
 });

@@ -1,4 +1,12 @@
-import { computed, DestroyRef, inject, Injectable } from '@angular/core';
+import {
+    computed,
+    DestroyRef,
+    effect,
+    inject,
+    Injectable,
+    signal,
+    untracked,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { TranslateService } from '@ngx-translate/core';
@@ -105,6 +113,32 @@ export class WorkspaceShellFacade {
     readonly showExternalPlaybackBar = computed(
         () => this.settingsStore.showExternalPlaybackBar?.() ?? true
     );
+    /**
+     * The active VLC session, but only while its video is reparented into
+     * the app window — drives whether the content-area viewport mounts.
+     * Plain external VLC/MPV sessions (own OS window) never match.
+     */
+    readonly embeddedVlcSession = computed(() => {
+        const session = this.externalPlaybackSession();
+        return session?.player === 'vlc' && session.embedded ? session : null;
+    });
+    private lastEmbeddedVlcOriginSessionId: string | null = null;
+    private readonly embeddedVlcOriginRoute = signal<string | null>(null);
+    /**
+     * True only while the router is on the exact URL the current embedded
+     * VLC session started from. The X11 window it draws into physically
+     * sits on top of whatever the app renders at its bounds — it has no
+     * idea a route changed underneath it — so `EmbeddedVlcViewportComponent`
+     * uses this to collapse itself to near-zero size (which the existing
+     * ResizeObserver bounds sync then reports, shrinking the video window
+     * along with it) everywhere except where playback was started.
+     * Mirrors how plain external MPV/VLC already behave: "browse layout
+     * stays" on every other route, video only up front here it was opened.
+     */
+    readonly isEmbeddedVlcOnOriginRoute = computed(() => {
+        const origin = this.embeddedVlcOriginRoute();
+        return origin !== null && origin === this.currentUrl();
+    });
     readonly dashboardXtreamContext = this.routeState.dashboardXtreamContext;
     readonly contextPanel = this.routeState.contextPanel;
     readonly showContextPanel = this.routeState.showContextPanel;
@@ -141,6 +175,22 @@ export class WorkspaceShellFacade {
         });
 
         document.addEventListener('keydown', this.onDocumentKeydown);
+
+        effect(() => {
+            const session = this.embeddedVlcSession();
+            if (!session) {
+                this.lastEmbeddedVlcOriginSessionId = null;
+                untracked(() => this.embeddedVlcOriginRoute.set(null));
+                return;
+            }
+            if (this.lastEmbeddedVlcOriginSessionId === session.id) {
+                return;
+            }
+            this.lastEmbeddedVlcOriginSessionId = session.id;
+            untracked(() =>
+                this.embeddedVlcOriginRoute.set(this.currentUrl())
+            );
+        });
     }
 
     get isElectron(): boolean {

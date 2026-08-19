@@ -52,7 +52,11 @@ describe('WorkspacePlayerCommandsContributor', () => {
     };
     let electronStub:
         | {
-              getEmbeddedMpvSupport: jest.Mock<
+              getEmbeddedMpvSupport?: jest.Mock<
+                  Promise<{ supported: boolean }>,
+                  []
+              >;
+              getEmbeddedVlcSupport?: jest.Mock<
                   Promise<{ supported: boolean }>,
                   []
               >;
@@ -64,6 +68,7 @@ describe('WorkspacePlayerCommandsContributor', () => {
         supportsManagedExternalPlayers: boolean;
         supportsEmbeddedMpv?: boolean;
         embeddedMpvSupportResult?: { supported: boolean } | null;
+        embeddedVlcSupportResult?: { supported: boolean } | null;
     }) {
         viewCommands = {
             registerCommand: jest.fn().mockReturnValue(() => undefined),
@@ -80,15 +85,34 @@ describe('WorkspacePlayerCommandsContributor', () => {
             supportsEmbeddedMpv: options.supportsEmbeddedMpv ?? false,
         };
 
-        electronStub = runtime.supportsEmbeddedMpv
-            ? {
-                  getEmbeddedMpvSupport: jest.fn().mockResolvedValue(
-                      options.embeddedMpvSupportResult ?? {
-                          supported: true,
-                      }
-                  ),
-              }
-            : undefined;
+        electronStub =
+            runtime.supportsEmbeddedMpv ||
+            runtime.supportsManagedExternalPlayers
+                ? {
+                      ...(runtime.supportsEmbeddedMpv
+                          ? {
+                                getEmbeddedMpvSupport: jest
+                                    .fn()
+                                    .mockResolvedValue(
+                                        options.embeddedMpvSupportResult ?? {
+                                            supported: true,
+                                        }
+                                    ),
+                            }
+                          : {}),
+                      ...(runtime.supportsManagedExternalPlayers
+                          ? {
+                                getEmbeddedVlcSupport: jest
+                                    .fn()
+                                    .mockResolvedValue(
+                                        options.embeddedVlcSupportResult ?? {
+                                            supported: true,
+                                        }
+                                    ),
+                            }
+                          : {}),
+                  }
+                : undefined;
         (window as unknown as { electron?: unknown }).electron = electronStub;
         translate = {
             instant: jest.fn(
@@ -120,7 +144,7 @@ describe('WorkspacePlayerCommandsContributor', () => {
         delete (window as unknown as { electron?: unknown }).electron;
     });
 
-    it('registers all six player commands when running in Electron', () => {
+    it('registers all seven player commands when running in Electron', () => {
         bootstrap({ supportsManagedExternalPlayers: true });
 
         const ids = getRegistered(viewCommands).map((c) => c.id);
@@ -131,10 +155,11 @@ describe('WorkspacePlayerCommandsContributor', () => {
             'switch-player-embedded-mpv',
             'switch-player-mpv',
             'switch-player-vlc',
+            'switch-player-embedded-vlc',
         ]);
     });
 
-    it('hides MPV and VLC when managed external players are unavailable', () => {
+    it('hides MPV, VLC, and Embedded VLC when managed external players are unavailable', () => {
         bootstrap({ supportsManagedExternalPlayers: false });
 
         const registered = getRegistered(viewCommands);
@@ -147,6 +172,63 @@ describe('WorkspacePlayerCommandsContributor', () => {
         expect(visibilityById['switch-player-artplayer']).toBe(true);
         expect(visibilityById['switch-player-mpv']).toBe(false);
         expect(visibilityById['switch-player-vlc']).toBe(false);
+        expect(visibilityById['switch-player-embedded-vlc']).toBe(false);
+    });
+
+    it('hides embedded VLC until support resolves, even when managed external players are available', () => {
+        bootstrap({ supportsManagedExternalPlayers: true });
+
+        const embedded = getRegistered(viewCommands).find(
+            (c) => c.id === 'switch-player-embedded-vlc'
+        );
+        expect(resolveBoolean(embedded?.visible)).toBe(false);
+    });
+
+    it('does not verify embedded VLC support during contributor bootstrap', () => {
+        bootstrap({ supportsManagedExternalPlayers: true });
+
+        expect(electronStub?.getEmbeddedVlcSupport).not.toHaveBeenCalled();
+    });
+
+    it('shows embedded VLC once support resolves to supported', async () => {
+        const contributor = bootstrap({
+            supportsManagedExternalPlayers: true,
+            embeddedVlcSupportResult: { supported: true },
+        });
+
+        await contributor.ensureEmbeddedVlcSupportLoaded();
+
+        const embedded = getRegistered(viewCommands).find(
+            (c) => c.id === 'switch-player-embedded-vlc'
+        );
+        expect(resolveBoolean(embedded?.visible)).toBe(true);
+    });
+
+    it('keeps embedded VLC hidden when support resolves to unsupported', async () => {
+        const contributor = bootstrap({
+            supportsManagedExternalPlayers: true,
+            embeddedVlcSupportResult: { supported: false },
+        });
+
+        await contributor.ensureEmbeddedVlcSupportLoaded();
+
+        const embedded = getRegistered(viewCommands).find(
+            (c) => c.id === 'switch-player-embedded-vlc'
+        );
+        expect(resolveBoolean(embedded?.visible)).toBe(false);
+    });
+
+    it('switches to embedded VLC on run', () => {
+        bootstrap({ supportsManagedExternalPlayers: true });
+
+        const embedded = getRegistered(viewCommands).find(
+            (c) => c.id === 'switch-player-embedded-vlc'
+        );
+        embedded?.run({ query: '' });
+
+        expect(settingsStore.updateSettings).toHaveBeenCalledWith({
+            player: VideoPlayer.EmbeddedVlc,
+        });
     });
 
     it('hides embedded MPV when it is unsupported', () => {

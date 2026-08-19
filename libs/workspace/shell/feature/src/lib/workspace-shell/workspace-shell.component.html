@@ -116,6 +116,26 @@
             [attr.inert]="contextDrawer.isOpen() ? '' : null"
         >
             <router-outlet />
+
+            @if (facade.embeddedVlcSession(); as vlcSession) {
+                <!-- Absolutely positioned within .workspace-content (not a
+                     sibling) so it reserves bounds for the routed content
+                     area only — never the sidebar/header — regardless of
+                     whether the context panel puts that area in grid column
+                     1 (single-pane) or 2. Collapsed (not removed — the RC
+                     connection and position polling must keep running)
+                     everywhere except the route playback started from, the
+                     same "browse layout stays" behavior plain external
+                     MPV/VLC already have; the small now-playing bar below
+                     is what stays visible elsewhere. -->
+                <app-embedded-vlc-viewport
+                    class="workspace-embedded-vlc"
+                    [class.workspace-embedded-vlc--collapsed]="
+                        !facade.isEmbeddedVlcOnOriginRoute()
+                    "
+                    [session]="vlcSession"
+                />
+            }
         </main>
     </div>
 

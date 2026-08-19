@@ -26,6 +26,12 @@ jest.mock('../app', () => ({
     },
 }));
 
+jest.mock('../services/app-log.service', () => ({
+    getVlcLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    getAppLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    installConsoleFileLogging: jest.fn(),
+}));
+
 jest.mock('../services/store.service', () => ({
     MPV_PLAYER_ARGUMENTS: 'MPV_PLAYER_ARGUMENTS',
     MPV_PLAYER_PATH: 'MPV_PLAYER_PATH',
@@ -98,6 +104,21 @@ function mockStoreValues(values: Record<string, unknown>): void {
 describe('external player shutdown on app quit', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        // The session registry and teardown gate are module singletons that
+        // `clearAllMocks` cannot reset. A prior test that leaves a live
+        // "active" session behind would make the next launch's
+        // `closeSessionIfLive(previousActiveSessionId)` await a mock process
+        // that never emits `exit`, hanging the launch. Drain any lingering
+        // active session so each test starts from a clean slate.
+        let activeSessionId = externalPlayerSessions.getActiveSessionId();
+        while (activeSessionId) {
+            externalPlayerSessions.markClosed(activeSessionId);
+            const next = externalPlayerSessions.getActiveSessionId();
+            if (next === activeSessionId) {
+                break;
+            }
+            activeSessionId = next;
+        }
     });
 
     it('kills the stored reusable MPV process on shutdown', async () => {
@@ -1227,5 +1248,74 @@ describe('external player shutdown on app quit', () => {
 
         Object.defineProperty(proc, 'exitCode', { value: 0 });
         proc.emit('exit', 0);
+    });
+});
+
+describe('switching players closes the previous session', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    afterEach(() => {
+        shutdownMpvSession();
+        shutdownVlcSession();
+    });
+
+    it('kills a running (non-reused) VLC process when MPV starts new playback', async () => {
+        const vlcProc = createMockChildProcess();
+        (spawn as unknown as jest.Mock).mockReturnValueOnce(vlcProc);
+        mockStoreValues({
+            [VLC_PLAYER_PATH]: '/usr/bin/vlc',
+            [VLC_REUSE_INSTANCE]: false,
+        });
+        const vlcOpenPromise = openVlcPlayer({
+            title: 'A movie',
+            url: 'https://example.com/movie.m3u8',
+        });
+        await waitForSpawnCallCount(1);
+        vlcProc.emit('spawn');
+        await vlcOpenPromise;
+
+        const mpvProc = createMockChildProcess();
+        (spawn as unknown as jest.Mock).mockReturnValueOnce(mpvProc);
+        mockStoreValues({
+            [MPV_PLAYER_PATH]: '/usr/bin/mpv',
+            [MPV_REUSE_INSTANCE]: false,
+        });
+        await openMpvPlayer({
+            title: 'A different channel',
+            url: 'https://example.com/channel.m3u8',
+        });
+
+        expect(vlcProc.kill).toHaveBeenCalled();
+    });
+
+    it('kills a running (non-reused) MPV process when VLC starts new playback', async () => {
+        const mpvProc = createMockChildProcess();
+        (spawn as unknown as jest.Mock).mockReturnValueOnce(mpvProc);
+        mockStoreValues({
+            [MPV_PLAYER_PATH]: '/usr/bin/mpv',
+            [MPV_REUSE_INSTANCE]: false,
+        });
+        await openMpvPlayer({
+            title: 'A movie',
+            url: 'https://example.com/movie.m3u8',
+        });
+
+        const vlcProc = createMockChildProcess();
+        (spawn as unknown as jest.Mock).mockReturnValueOnce(vlcProc);
+        mockStoreValues({
+            [VLC_PLAYER_PATH]: '/usr/bin/vlc',
+            [VLC_REUSE_INSTANCE]: false,
+        });
+        const vlcOpenPromise = openVlcPlayer({
+            title: 'A different channel',
+            url: 'https://example.com/channel.m3u8',
+        });
+        await waitForSpawnCallCount(2);
+        vlcProc.emit('spawn');
+        await vlcOpenPromise;
+
+        expect(mpvProc.kill).toHaveBeenCalled();
     });
 });

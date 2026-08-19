@@ -30,6 +30,10 @@ export function getIptvnatorDatabasePath(): string {
     return join(getIptvnatorDatabaseDirectory(), 'iptvnator.db');
 }
 
+export function getIptvnatorLogsDirectory(): string {
+    return ensureDirectory(join(getIptvnatorDataRoot(), 'logs'));
+}
+
 export function getElectronUserDataPath(): string | null {
     const e2eDataDir = process.env[IPTVNATOR_E2E_DATA_DIR_ENV]?.trim();
 

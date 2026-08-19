@@ -242,6 +242,18 @@ export class PlaylistEffects {
                                 OPEN_VLC_PLAYER,
                                 payload
                             );
+                        } else if (
+                            shouldAutoLaunchExternalPlayer(
+                                settings,
+                                action.startPlayback,
+                                channel,
+                                VideoPlayer.EmbeddedVlc
+                            )
+                        ) {
+                            this.dataService.sendIpcEvent(OPEN_VLC_PLAYER, {
+                                ...payload,
+                                embedded: true,
+                            });
                         }
                     }
                 );
@@ -303,6 +315,14 @@ export class PlaylistEffects {
 
         if (settings.player === VideoPlayer.VLC) {
             this.dataService.sendIpcEvent(OPEN_VLC_PLAYER, payload);
+            return;
+        }
+
+        if (settings.player === VideoPlayer.EmbeddedVlc) {
+            this.dataService.sendIpcEvent(OPEN_VLC_PLAYER, {
+                ...payload,
+                embedded: true,
+            });
         }
     }
 

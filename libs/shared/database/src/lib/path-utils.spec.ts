@@ -15,6 +15,7 @@ import {
     getIptvnatorDataRoot,
     getIptvnatorDatabaseDirectory,
     getIptvnatorDatabasePath,
+    getIptvnatorLogsDirectory,
 } from './path-utils';
 
 describe('path-utils', () => {
@@ -65,6 +66,16 @@ describe('path-utils', () => {
         expect(getIptvnatorDatabasePath()).toBe(
             join(e2eDataDir, 'databases', 'iptvnator.db')
         );
+    });
+
+    it('places the logs directory under the data root', () => {
+        const e2eDataDir = join(tempRoot, 'e2e-data');
+        process.env[IPTVNATOR_E2E_DATA_DIR_ENV] = e2eDataDir;
+
+        const logsDirectory = getIptvnatorLogsDirectory();
+
+        expect(logsDirectory).toBe(join(e2eDataDir, 'logs'));
+        expect(existsSync(logsDirectory)).toBe(true);
     });
 
     it('returns null Electron user-data and config paths outside E2E runs', () => {

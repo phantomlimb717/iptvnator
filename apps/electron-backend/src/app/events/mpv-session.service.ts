@@ -195,6 +195,10 @@ export async function openMpvPlayer({
     externalPlayerProcessTeardownGate.assertLaunchAllowed();
     const displacedSessionId = externalPlayerSessions.getActiveSessionId();
     const previousProcessSessionId = reusableMpvProcess.currentSessionId();
+    // Captured before `beginSession()` reassigns `activeSessionId` to the
+    // new session below — see `closeSessionIfLive()`'s doc comment for why
+    // this can only be closed once we know we won't reuse it.
+    const previousActiveSessionId = displacedSessionId;
     const session = externalPlayerSessions.beginSession({
         player: 'mpv',
         title,
@@ -267,6 +271,26 @@ export async function openMpvPlayer({
                 stopPositionPolling,
             });
             if (reused) return reused;
+        }
+
+        // Reaching here means a brand-new process is about to be spawned
+        // (reuse disabled, no live instance to reuse, or the reuse attempt
+        // above failed) — so whatever was previously active, MPV or VLC,
+        // must be torn down now or its process is orphaned running headless
+        // with no reachable close handle. Guarded on the id (rather than
+        // always awaiting) so the common first-launch case, where nothing
+        // was active, has no extra microtask hop before the spawn's own
+        // event listeners are attached below.
+        if (previousActiveSessionId) {
+            // A previous process already mid-teardown (e.g. reuse was just
+            // disabled) must reject this launch via the gate rather than
+            // have us await its dying session's closer here — otherwise the
+            // close never resolves until that process exits and the launch
+            // hangs instead of failing fast.
+            externalPlayerProcessTeardownGate.assertLaunchAllowed();
+            await externalPlayerSessions.closeSessionIfLive(
+                previousActiveSessionId
+            );
         }
 
         traceExternalPlayer('create new mpv instance');

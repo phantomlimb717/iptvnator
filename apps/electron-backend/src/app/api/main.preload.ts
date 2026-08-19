@@ -8,6 +8,10 @@ import {
     APP_UPDATE_STATUS_CHANGED,
     ACKNOWLEDGE_PLAYLIST_OPEN_REQUEST,
     ANNOUNCE_PLAYLIST_OPEN_LISTENER,
+    EMBEDDED_VLC_SEEK,
+    EMBEDDED_VLC_SET_BOUNDS,
+    EMBEDDED_VLC_SUPPORT,
+    EMBEDDED_VLC_TOGGLE_PAUSE,
     OPEN_FILE,
 } from '@iptvnator/shared/interfaces/ipc-commands';
 import {
@@ -30,6 +34,8 @@ import type {
     EmbeddedMpvRecordingStartOptions,
     EmbeddedMpvSession,
     EmbeddedMpvSupport,
+    EmbeddedVlcBounds,
+    EmbeddedVlcSupport,
     ElectronBridgeApi,
     ElectronBridgeAppUpdateReleaseNotesRequest,
     ElectronBridgeAppUpdateStatus,
@@ -516,7 +522,8 @@ const electronApi: ElectronBridgeApi = {
         origin?: string,
         contentInfo?: PlayerContentInfo,
         startTime?: number,
-        headers?: Record<string, string>
+        headers?: Record<string, string>,
+        embedded?: boolean
     ): Promise<ExternalPlayerSession> =>
         ipcRenderer.invoke(
             'OPEN_VLC_PLAYER',
@@ -528,10 +535,19 @@ const electronApi: ElectronBridgeApi = {
             origin,
             contentInfo,
             startTime,
-            headers
+            headers,
+            embedded
         ),
     closeExternalPlayerSession: (sessionId: string) =>
         ipcRenderer.invoke('CLOSE_EXTERNAL_PLAYER_SESSION', sessionId),
+    getEmbeddedVlcSupport: (): Promise<EmbeddedVlcSupport> =>
+        ipcRenderer.invoke(EMBEDDED_VLC_SUPPORT),
+    setEmbeddedVlcBounds: (bounds: EmbeddedVlcBounds): Promise<void> =>
+        ipcRenderer.invoke(EMBEDDED_VLC_SET_BOUNDS, bounds),
+    toggleEmbeddedVlcPause: (): Promise<void> =>
+        ipcRenderer.invoke(EMBEDDED_VLC_TOGGLE_PAUSE),
+    seekEmbeddedVlc: (seconds: number): Promise<void> =>
+        ipcRenderer.invoke(EMBEDDED_VLC_SEEK, seconds),
     getEmbeddedMpvSupport: (): Promise<EmbeddedMpvSupport> =>
         ipcRenderer.invoke('EMBEDDED_MPV_SUPPORT'),
     prepareEmbeddedMpv: (): Promise<EmbeddedMpvSupport> =>

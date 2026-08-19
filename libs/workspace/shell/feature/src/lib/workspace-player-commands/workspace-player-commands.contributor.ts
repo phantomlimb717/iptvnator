@@ -8,7 +8,11 @@ import {
 import { RuntimeCapabilitiesService, SettingsStore } from '@iptvnator/services';
 import { VideoPlayer } from '@iptvnator/shared/interfaces';
 
-type PlayerCommandRequirement = 'none' | 'managed-external' | 'embedded-mpv';
+type PlayerCommandRequirement =
+    | 'none'
+    | 'managed-external'
+    | 'embedded-mpv'
+    | 'embedded-vlc';
 
 interface PlayerCommandDefinition {
     id: string;
@@ -75,6 +79,15 @@ const PLAYER_COMMAND_DEFS: readonly PlayerCommandDefinition[] = [
         requires: 'managed-external',
         priority: 95,
     },
+    {
+        id: 'switch-player-embedded-vlc',
+        player: VideoPlayer.EmbeddedVlc,
+        icon: 'play_circle',
+        nameKey: 'SETTINGS.PLAYER_EMBEDDED_VLC',
+        keywords: ['player', 'embedded', 'vlc'],
+        requires: 'embedded-vlc',
+        priority: 96,
+    },
 ];
 
 @Injectable({ providedIn: 'root' })
@@ -88,6 +101,9 @@ export class WorkspacePlayerCommandsContributor {
     private readonly embeddedMpvSupported = signal(false);
     private embeddedMpvSupportChecked = false;
     private embeddedMpvSupportLoad: Promise<void> | null = null;
+    private readonly embeddedVlcSupported = signal(false);
+    private embeddedVlcSupportChecked = false;
+    private embeddedVlcSupportLoad: Promise<void> | null = null;
 
     constructor() {
         const unregisters = PLAYER_COMMAND_DEFS.map((def) =>
@@ -134,6 +150,39 @@ export class WorkspacePlayerCommandsContributor {
         }
     }
 
+    ensureEmbeddedVlcSupportLoaded(): Promise<void> | undefined {
+        if (this.embeddedVlcSupportChecked) {
+            return undefined;
+        }
+
+        if (
+            !this.runtime.supportsManagedExternalPlayers ||
+            typeof window === 'undefined' ||
+            !window.electron?.getEmbeddedVlcSupport
+        ) {
+            this.embeddedVlcSupportChecked = true;
+            return undefined;
+        }
+
+        this.embeddedVlcSupportLoad ??= this.loadEmbeddedVlcSupport();
+        return this.embeddedVlcSupportLoad;
+    }
+
+    private async loadEmbeddedVlcSupport(): Promise<void> {
+        try {
+            const support = await window.electron?.getEmbeddedVlcSupport?.();
+            this.embeddedVlcSupported.set(!!support?.supported);
+        } catch (error) {
+            console.warn(
+                'Failed to verify embedded VLC support for the command palette.',
+                error
+            );
+        } finally {
+            this.embeddedVlcSupportChecked = true;
+            this.embeddedVlcSupportLoad = null;
+        }
+    }
+
     private toContribution(
         def: PlayerCommandDefinition
     ): WorkspaceCommandContribution {
@@ -165,6 +214,11 @@ export class WorkspacePlayerCommandsContributor {
                 return this.runtime.supportsManagedExternalPlayers;
             case 'embedded-mpv':
                 return this.embeddedMpvSupported();
+            case 'embedded-vlc':
+                return (
+                    this.runtime.supportsManagedExternalPlayers &&
+                    this.embeddedVlcSupported()
+                );
             default:
                 return true;
         }

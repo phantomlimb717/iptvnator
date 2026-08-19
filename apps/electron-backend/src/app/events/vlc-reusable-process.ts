@@ -56,6 +56,11 @@ export class VlcReusableProcess {
         return this.processSessionId;
     }
 
+    /** RC port of the retained reusable process, or null when none is held. */
+    currentRcPort(): number | null {
+        return this.rcPort;
+    }
+
     sessionIdFor(process: ChildProcess, fallback: string): string {
         return this.processSessionIds.get(process) ?? fallback;
     }
@@ -177,6 +182,11 @@ export class VlcReusableProcess {
                     origin: options.effectiveOrigin,
                     headers: options.mergedHeaders,
                     startTime: options.startTime,
+                    // A reused instance keeps whatever repeat state its
+                    // previous item left behind: a live channel needs
+                    // `repeat on` to survive a stream drop/EOF, a VOD/episode
+                    // needs `repeat off` or it would loop forever.
+                    isLive: !options.contentInfo,
                 }),
                 (_command, index) => {
                     if (index !== 0) return;

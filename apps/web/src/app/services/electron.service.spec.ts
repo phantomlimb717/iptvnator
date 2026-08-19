@@ -194,7 +194,28 @@ describe('ElectronService', () => {
             undefined,
             {
                 'User-Agent': 'FallbackAgent/1.0',
-            }
+            },
+            undefined
+        );
+    });
+
+    it('passes the embedded flag through to openInVlc', async () => {
+        await service.sendIpcEvent('OPEN_VLC_PLAYER', {
+            url: 'https://example.test/live.m3u8',
+            embedded: true,
+        });
+
+        expect(electronBridge.openInVlc).toHaveBeenCalledWith(
+            'https://example.test/live.m3u8',
+            '',
+            '',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true
         );
     });
 

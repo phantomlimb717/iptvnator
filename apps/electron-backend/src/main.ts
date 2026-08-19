@@ -26,6 +26,7 @@ import SharedEvents from './app/events/shared.events';
 import SquirrelEvents from './app/events/squirrel.events';
 import StalkerEvents from './app/events/stalker.events';
 import { isStartupTraceEnabled, trace } from './app/services/debug-trace';
+import { installConsoleFileLogging } from './app/services/app-log.service';
 import { registerStaticHeaderShims } from './app/services/request-header-overrides.service';
 import { AppUpdateService } from './app/services/app-update.service';
 import { databaseWorkerClient } from './app/services/database-worker-client';
@@ -212,6 +213,15 @@ export default class Main {
 }
 
 runEmbeddedMpvRuntimeDiagnosticOrContinue(process.argv, () => {
+    // Installed first, before anything else can log: tees console output to
+    // ~/.iptvnator/logs/iptvnator.log so diagnostics survive a desktop-icon
+    // launch (no terminal to read stdout from), without needing any of the
+    // opt-in IPTVNATOR_TRACE_* flags set.
+    installConsoleFileLogging();
+    console.log(
+        `IPTVnator starting: version=${environment.version} platform=${process.platform} electron=${process.versions.electron}`
+    );
+
     // macOS never puts the opened file in argv — Launch Services delivers it
     // through `open-file`, which can fire before `whenReady`. Registering the
     // listener here (and calling preventDefault, or Electron logs a warning
@@ -278,6 +288,7 @@ runEmbeddedMpvRuntimeDiagnosticOrContinue(process.argv, () => {
     // playback and database work destroyed. 'will-quit' only fires once
     // every window close was allowed through.
     app.on('will-quit', () => {
+        console.log('IPTVnator quitting');
         shutdownEmbeddedMpv();
         shutdownMpvSession();
         shutdownVlcSession();

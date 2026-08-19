@@ -118,6 +118,7 @@ describe('vlc-session.service helpers and launch args', () => {
                     startTime: 12.7,
                 })
             ).toEqual([
+                'repeat off',
                 'clear',
                 'add http://srv/1 :http-user-agent=UA/1.0 ' +
                     ':http-referrer=https://ref.example ' +
@@ -133,11 +134,13 @@ describe('vlc-session.service helpers and launch args', () => {
                     origin: 'https://origin.example',
                 })
             ).toEqual([
+                'repeat off',
                 'clear',
                 'add http://srv/2 :http-referrer=https://origin.example ' +
                     ':http-header=Origin: https://origin.example',
             ]);
             expect(buildVlcEnqueueCommands({ url: 'http://srv/3' })).toEqual([
+                'repeat off',
                 'clear',
                 'add http://srv/3',
             ]);
@@ -152,6 +155,7 @@ describe('vlc-session.service helpers and launch args', () => {
                     headers: { Origin: 'https://explicit.example' },
                 })
             ).toEqual([
+                'repeat off',
                 'clear',
                 'add http://srv/4 :http-referrer=https://ref.example ' +
                     ':http-header=Origin: https://explicit.example',
@@ -196,6 +200,9 @@ describe('vlc-session.service helpers and launch args', () => {
             expect(spawnMock).toHaveBeenCalledWith(
                 '/usr/bin/vlc',
                 [
+                    '--http-reconnect',
+                    '--network-caching=3000',
+                    '--repeat',
                     ':http-user-agent=UA/1.0',
                     ':http-referrer=https://ref.example/page',
                     ':http-header=X-Test: yes',
@@ -203,7 +210,11 @@ describe('vlc-session.service helpers and launch args', () => {
                     streamUrl,
                     ':meta-title=My Stream',
                 ],
-                { shell: false, detached: true, stdio: 'ignore' }
+                {
+                    shell: false,
+                    detached: true,
+                    stdio: ['ignore', 'pipe', 'pipe'],
+                }
             );
             expect(proc.unref).toHaveBeenCalled();
             expect(session.status).toBe('opened');
@@ -223,6 +234,9 @@ describe('vlc-session.service helpers and launch args', () => {
             await openPromise;
 
             expect(spawnMock.mock.calls[0][1]).toEqual([
+                '--http-reconnect',
+                '--network-caching=3000',
+                '--repeat',
                 ':http-referrer=https://origin.example',
                 ':http-header=Origin: https://origin.example',
                 streamUrl,
@@ -249,6 +263,9 @@ describe('vlc-session.service helpers and launch args', () => {
             expect(spawnMock.mock.calls[0][1]).toEqual([
                 '--extraintf=rc',
                 '--rc-host=127.0.0.1:43210',
+                '--http-reconnect',
+                '--network-caching=3000',
+                '--repeat',
                 streamUrl,
                 ':meta-title=First',
             ]);

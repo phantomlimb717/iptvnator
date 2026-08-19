@@ -159,6 +159,33 @@ describe('buildExternalPlayerPayload', () => {
             ).toBe(false);
         });
 
+        it('treats embedded VLC as its own distinct player match', () => {
+            expect(
+                shouldAutoLaunchExternalPlayer(
+                    { player: VideoPlayer.EmbeddedVlc },
+                    true,
+                    activeChannel,
+                    VideoPlayer.EmbeddedVlc
+                )
+            ).toBe(true);
+            expect(
+                shouldAutoLaunchExternalPlayer(
+                    { player: VideoPlayer.EmbeddedVlc },
+                    true,
+                    activeChannel,
+                    VideoPlayer.VLC
+                )
+            ).toBe(false);
+            expect(
+                shouldAutoLaunchExternalPlayer(
+                    mpvSettings,
+                    true,
+                    activeChannel,
+                    VideoPlayer.EmbeddedVlc
+                )
+            ).toBe(false);
+        });
+
         it('never launches external players for DASH (.mpd) channels', () => {
             const dashChannel: Channel = {
                 ...activeChannel,

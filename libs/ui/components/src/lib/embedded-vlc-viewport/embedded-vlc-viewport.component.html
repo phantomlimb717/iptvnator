@@ -1,0 +1,66 @@
+<div #viewport class="embedded-vlc-viewport__stage" aria-hidden="true"></div>
+
+@if (hasProgress()) {
+    <div class="embedded-vlc-viewport__controls">
+        <button
+            type="button"
+            mat-icon-button
+            class="embedded-vlc-viewport__button"
+            [attr.aria-label]="
+                (paused()
+                    ? 'WORKSPACE.SHELL.EMBEDDED_VLC_PLAY'
+                    : 'WORKSPACE.SHELL.EMBEDDED_VLC_PAUSE'
+                ) | translate
+            "
+            (click)="togglePause()"
+        >
+            <mat-icon>{{ paused() ? 'play_arrow' : 'pause' }}</mat-icon>
+        </button>
+
+        <button
+            type="button"
+            mat-icon-button
+            class="embedded-vlc-viewport__button"
+            [attr.aria-label]="
+                'WORKSPACE.SHELL.EMBEDDED_VLC_SEEK_BACK' | translate
+            "
+            (click)="seekBy(-10)"
+        >
+            <mat-icon>replay_10</mat-icon>
+        </button>
+
+        <span class="embedded-vlc-viewport__time">{{
+            formattedPosition()
+        }}</span>
+
+        <input
+            #scrub
+            type="range"
+            class="embedded-vlc-viewport__scrub"
+            min="0"
+            [max]="durationSeconds() ?? 0"
+            [value]="displaySeconds()"
+            [attr.aria-label]="
+                'WORKSPACE.SHELL.EMBEDDED_VLC_SCRUB_LABEL' | translate
+            "
+            (input)="onScrubInput(scrub.valueAsNumber)"
+            (change)="onScrubCommit(scrub.valueAsNumber)"
+        />
+
+        <span class="embedded-vlc-viewport__time">{{
+            formattedDuration()
+        }}</span>
+
+        <button
+            type="button"
+            mat-icon-button
+            class="embedded-vlc-viewport__button"
+            [attr.aria-label]="
+                'WORKSPACE.SHELL.EMBEDDED_VLC_SEEK_FORWARD' | translate
+            "
+            (click)="seekBy(10)"
+        >
+            <mat-icon>forward_10</mat-icon>
+        </button>
+    </div>
+}

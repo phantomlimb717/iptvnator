@@ -102,6 +102,7 @@ export const SETTINGS_EMBEDDED_PLAYER_OPTIONS: SettingsPlayerOption[] = [
 
 export interface SettingsPlayerAvailability {
     supportsEmbeddedMpv: boolean;
+    supportsEmbeddedVlc: boolean;
     supportsManagedExternalPlayers: boolean;
 }
 
@@ -111,6 +112,7 @@ export interface SettingsPlayerAvailability {
  */
 export function buildSettingsPlayerOptions({
     supportsEmbeddedMpv,
+    supportsEmbeddedVlc,
     supportsManagedExternalPlayers,
 }: SettingsPlayerAvailability): SettingsPlayerOption[] {
     return [
@@ -124,6 +126,16 @@ export function buildSettingsPlayerOptions({
               ]
             : []),
         ...(supportsManagedExternalPlayers ? SETTINGS_OS_PLAYER_OPTIONS : []),
+        // Requires VLC to already be offered (supportsManagedExternalPlayers)
+        // — embedding is a variant of external VLC, not a standalone player.
+        ...(supportsManagedExternalPlayers && supportsEmbeddedVlc
+            ? [
+                  {
+                      id: VideoPlayer.EmbeddedVlc,
+                      labelKey: 'SETTINGS.PLAYER_EMBEDDED_VLC',
+                  },
+              ]
+            : []),
     ];
 }
 

@@ -10,12 +10,14 @@ interface CreateExternalPlayerSessionOptions {
     thumbnail?: string | null;
     streamUrl: string;
     contentInfo?: PlayerContentInfo;
+    embedded?: boolean;
 }
 
 interface UpdateExternalPlayerSessionOptions {
     status?: ExternalPlayerSession['status'];
     error?: string;
     canClose?: boolean;
+    embedded?: boolean;
 }
 
 interface ExternalPlayerSessionRuntime {
@@ -59,6 +61,7 @@ export class ExternalPlayerSessionRegistry {
             startedAt,
             updatedAt: startedAt,
             canClose: false,
+            ...(options.embedded ? { embedded: true } : {}),
         };
 
         this.sessions.set(session.id, { snapshot: session });
@@ -203,5 +206,35 @@ export class ExternalPlayerSessionRegistry {
         await runtime.close?.();
 
         return this.markClosed(id);
+    }
+
+    /**
+     * Closes the given session if it's still live (not already closed or
+     * errored) — a no-op for `null`/a missing id. Callers pass whatever
+     * `getActiveSessionId()` returned *before* calling `beginSession()` for
+     * a new launch, since `beginSession()` immediately reassigns
+     * `activeSessionId` to the new session. A new `openVlcPlayer`/
+     * `openMpvPlayer` call that will spawn a fresh process always REPLACES
+     * what's playing; without closing the previous session first, its
+     * process (instance reuse off, or a cross-player switch, e.g. VLC to
+     * MPV) was orphaned — left running with no reachable close handle, since
+     * the dock's "now playing" UI immediately points at the new session.
+     * Callers must NOT invoke this when they are about to reuse the
+     * previous session's own process (RC/IPC "load new content" instead of
+     * kill+respawn) — that path intentionally leaves the previous session
+     * object un-closed, since closing it would run its process-killing
+     * closer and kill the very process being reused.
+     */
+    async closeSessionIfLive(id: string | null): Promise<void> {
+        if (!id) {
+            return;
+        }
+
+        const status = this.sessions.get(id)?.snapshot.status;
+        if (!status || status === 'closed' || status === 'error') {
+            return;
+        }
+
+        await this.closeSession(id);
     }
 }

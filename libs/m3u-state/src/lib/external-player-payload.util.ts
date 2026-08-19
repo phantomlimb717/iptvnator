@@ -23,7 +23,7 @@ export function shouldAutoLaunchExternalPlayer(
         | undefined,
     startPlayback: boolean | undefined,
     channel: Channel,
-    player: VideoPlayer.MPV | VideoPlayer.VLC
+    player: VideoPlayer.MPV | VideoPlayer.VLC | VideoPlayer.EmbeddedVlc
 ): boolean {
     if (!settings || Object.keys(settings).length === 0) {
         return false;

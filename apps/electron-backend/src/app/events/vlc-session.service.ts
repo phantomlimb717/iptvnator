@@ -1,12 +1,19 @@
 import { spawn } from 'child_process';
 import { AddressInfo, createServer } from 'net';
 import { PlayerContentInfo } from '@iptvnator/shared/interfaces';
+import { getVlcLogger } from '../services/app-log.service';
 import {
     VLC_PLAYER_ARGUMENTS,
     VLC_PLAYER_PATH,
     VLC_REUSE_INSTANCE,
     store,
 } from '../services/store.service';
+import {
+    destroyActiveEmbeddedVlcWindow,
+    destroyEmbeddedVlcWindow,
+    isEmbeddedVlcWindowActive,
+    prepareEmbeddedVlcWindow,
+} from './embedded-vlc-session';
 import {
     buildExternalPlayerSpawnSpec,
     buildPlayerArgsWithCustomArguments,
@@ -29,12 +36,17 @@ import {
     traceExternalPlayer,
 } from './external-player-runtime';
 import { externalPlayerProcessTeardownGate } from './external-player-process';
-import { getVlcPlaybackSnapshot, getVlcPlaybackState } from './vlc-rc';
+import {
+    getVlcPlaybackSnapshot,
+    getVlcPlaybackState,
+    sendVlcRcCommand,
+} from './vlc-rc';
 export {
     buildVlcEnqueueCommands,
     parseVlcRcNumericResponse,
     parseVlcRcPlaybackState,
 } from './vlc-rc';
+export { setEmbeddedVlcBounds } from './embedded-vlc-session';
 import {
     VlcReusableProcess,
     VlcReuseAttemptState,
@@ -50,10 +62,41 @@ export interface OpenVlcPlayerRequest {
     contentInfo?: PlayerContentInfo;
     startTime?: number;
     headers?: Record<string, string>;
+    /** Render VLC's video inside the app window via `--drawable-xid`. */
+    embedded?: boolean;
 }
 
 const reusableVlcProcess = new VlcReusableProcess();
 let vlcPollingInterval: NodeJS.Timeout | null = null;
+/**
+ * RC port for the currently embedded VLC session's transport controls
+ * (play/pause/seek from the viewport's own UI, since VLC's own hotkeys
+ * don't reach a window reparented into another app). Deliberately separate
+ * from the reuse-eligible process's port — embedding can be active without
+ * reuse enabled.
+ */
+let activeEmbeddedVlcRcPort: number | null = null;
+
+/** No-op when no embedded VLC session is active. */
+export async function toggleEmbeddedVlcPause(): Promise<void> {
+    if (activeEmbeddedVlcRcPort === null) {
+        return;
+    }
+    await sendVlcRcCommand(activeEmbeddedVlcRcPort, 'pause').catch(
+        () => undefined
+    );
+}
+
+/** No-op when no embedded VLC session is active. */
+export async function seekEmbeddedVlc(seconds: number): Promise<void> {
+    if (activeEmbeddedVlcRcPort === null) {
+        return;
+    }
+    const target = Math.max(0, Math.floor(seconds));
+    await sendVlcRcCommand(activeEmbeddedVlcRcPort, `seek ${target}`).catch(
+        () => undefined
+    );
+}
 
 function getVlcPath(options: PlayerPathOptions = {}): string {
     return (
@@ -69,6 +112,97 @@ function stopVlcPositionPolling(): void {
     }
 }
 
+// Position polls run every 2s, so these thresholds land at roughly 6s /
+// 12s / 18s of observed no-progress before each step.
+const VLC_STALL_NUDGE_BACKWARD_AFTER_POLLS = 3;
+const VLC_STALL_NUDGE_FORWARD_AFTER_POLLS = 6;
+const VLC_STALL_GIVE_UP_AFTER_POLLS = 9;
+
+export interface VlcStallState {
+    lastPosition: number | null;
+    stalledPollCount: number;
+    nudgeStage: 0 | 1 | 2;
+}
+
+export function createVlcStallState(): VlcStallState {
+    return { lastPosition: null, stalledPollCount: 0, nudgeStage: 0 };
+}
+
+/**
+ * VLC can freeze mid-playback (frame stuck, position not advancing) while
+ * still reporting `state playing` and with its HTTP connection still open —
+ * `--http-reconnect` only fires on an actual dropped socket, so a stall
+ * like this otherwise goes undetected and unrecovered forever. Escalating
+ * RC `seek` nudges force VLC's demuxer to re-sync: first a short rewind
+ * (into data VLC has already buffered, so it doesn't depend on the network
+ * recovering), then, if that doesn't help, a jump past the stuck point.
+ * Bounded to two attempts so a genuinely dead connection doesn't get
+ * seeked forever.
+ */
+export async function recoverFromVlcStall(
+    port: number,
+    positionSeconds: number,
+    state: VlcStallState
+): Promise<void> {
+    const shouldNudgeBackward =
+        state.stalledPollCount === VLC_STALL_NUDGE_BACKWARD_AFTER_POLLS &&
+        state.nudgeStage === 0;
+    const shouldNudgeForward =
+        state.stalledPollCount === VLC_STALL_NUDGE_FORWARD_AFTER_POLLS &&
+        state.nudgeStage === 1;
+    const shouldGiveUp =
+        state.stalledPollCount === VLC_STALL_GIVE_UP_AFTER_POLLS &&
+        state.nudgeStage === 2;
+
+    if (!shouldNudgeBackward && !shouldNudgeForward && !shouldGiveUp) {
+        return;
+    }
+
+    // A user-paused (or otherwise non-playing) VLC also reports an
+    // unchanged position; only a genuine stall while VLC still believes
+    // it's playing should be auto-nudged.
+    const playbackState = await getVlcPlaybackState(port);
+    if (playbackState !== 'playing') {
+        return;
+    }
+
+    if (shouldNudgeBackward) {
+        const target = Math.max(0, positionSeconds - 2);
+        traceExternalPlayer('vlc playback stalled, nudging backward', {
+            positionSeconds,
+            target,
+        });
+        getVlcLogger().write(
+            `[${new Date().toISOString()}] stall: nudging backward from ${positionSeconds}s to ${target}s`
+        );
+        await sendVlcRcCommand(port, `seek ${target}`).catch(() => undefined);
+        state.nudgeStage = 1;
+        return;
+    }
+
+    if (shouldNudgeForward) {
+        const target = positionSeconds + 5;
+        traceExternalPlayer(
+            'vlc playback still stalled after backward nudge, nudging forward',
+            { positionSeconds, target }
+        );
+        getVlcLogger().write(
+            `[${new Date().toISOString()}] stall: still stalled after backward nudge, nudging forward from ${positionSeconds}s to ${target}s`
+        );
+        await sendVlcRcCommand(port, `seek ${target}`).catch(() => undefined);
+        state.nudgeStage = 2;
+        return;
+    }
+
+    getVlcLogger().write(
+        `[${new Date().toISOString()}] stall: still stalled after forward nudge at ${positionSeconds}s, giving up on auto-recovery`
+    );
+    traceExternalPlayer(
+        'vlc playback still stalled after forward nudge, giving up on auto-recovery',
+        { positionSeconds }
+    );
+}
+
 function startVlcPositionPolling(
     port: number,
     contentInfo: PlayerContentInfo,
@@ -77,6 +211,7 @@ function startVlcPositionPolling(
     onStopped?: () => void
 ): void {
     stopVlcPositionPolling();
+    const stallState = createVlcStallState();
 
     setTimeout(() => {
         vlcPollingInterval = setInterval(async () => {
@@ -90,6 +225,19 @@ function startVlcPositionPolling(
                         contentInfo,
                         snapshot
                     );
+
+                    if (snapshot.positionSeconds === stallState.lastPosition) {
+                        stallState.stalledPollCount += 1;
+                        await recoverFromVlcStall(
+                            port,
+                            snapshot.positionSeconds,
+                            stallState
+                        );
+                    } else {
+                        stallState.lastPosition = snapshot.positionSeconds;
+                        stallState.stalledPollCount = 0;
+                        stallState.nudgeStage = 0;
+                    }
                     return;
                 }
 
@@ -130,6 +278,8 @@ export function setVlcReuseInstance(reuseInstance: boolean): void {
             stopVlcPositionPolling,
             true
         );
+        activeEmbeddedVlcRcPort = null;
+        void destroyActiveEmbeddedVlcWindow();
     }
 }
 
@@ -143,6 +293,8 @@ export function shutdownVlcSession(): void {
         'kill reused vlc process on app shutdown',
         stopVlcPositionPolling
     );
+    activeEmbeddedVlcRcPort = null;
+    void destroyActiveEmbeddedVlcWindow();
 }
 
 export async function openVlcPlayer({
@@ -155,10 +307,16 @@ export async function openVlcPlayer({
     contentInfo,
     startTime,
     headers,
+    embedded,
 }: OpenVlcPlayerRequest) {
     externalPlayerProcessTeardownGate.assertLaunchAllowed();
     const displacedSessionId = externalPlayerSessions.getActiveSessionId();
     const previousProcessSessionId = reusableVlcProcess.currentSessionId();
+    // Same value as `displacedSessionId`; captured before `beginSession()`
+    // reassigns `activeSessionId`. Used to close whatever external session
+    // (VLC or MPV) was previously active before a brand-new spawn, so it is
+    // not orphaned running headless with no reachable close handle.
+    const previousActiveSessionId = displacedSessionId;
     const session = externalPlayerSessions.beginSession({
         player: 'vlc',
         title,
@@ -231,7 +389,40 @@ export async function openVlcPlayer({
                 startPositionPolling: startVlcPositionPolling,
                 stopPositionPolling: stopVlcPositionPolling,
             });
-            if (reused) return reused;
+            if (reused) {
+                // A running instance's embedding was decided at its own
+                // spawn time and cannot change retroactively. If it is
+                // embedded, reflect that on the new session and point the
+                // transport controls at the reused RC port.
+                if (isEmbeddedVlcWindowActive()) {
+                    externalPlayerSessions.updateSession(session.id, {
+                        embedded: true,
+                    });
+                    activeEmbeddedVlcRcPort =
+                        reusableVlcProcess.currentRcPort();
+                }
+                return reused;
+            }
+        }
+
+        // Reaching here means a brand-new process is about to be spawned
+        // (reuse disabled, no live instance to reuse, or the reuse attempt
+        // above failed) — so whatever was previously active, VLC or MPV,
+        // must be torn down now or its process is orphaned running headless
+        // with no reachable close handle. Guarded on the id (rather than
+        // always awaiting) so the common first-launch case, where nothing
+        // was active, has no extra microtask hop before the spawn's own
+        // event listeners are attached below.
+        if (previousActiveSessionId) {
+            // A previous process already mid-teardown (e.g. reuse was just
+            // disabled) must reject this launch via the gate rather than
+            // have us await its dying session's closer here — otherwise the
+            // close never resolves until that process exits and the launch
+            // hangs instead of failing fast.
+            externalPlayerProcessTeardownGate.assertLaunchAllowed();
+            await externalPlayerSessions.closeSessionIfLive(
+                previousActiveSessionId
+            );
         }
 
         let rcPort = 0;
@@ -246,9 +437,57 @@ export async function openVlcPlayer({
 
         const args: string[] = [];
 
+        // Attempted whenever embedding was requested, regardless of
+        // rcPort/reuse — `--drawable-xid` doesn't depend on the RC
+        // interface. A failure here (no X11 handle, X server unreachable)
+        // falls back to a normal, non-embedded VLC window rather than
+        // failing playback.
+        let embeddedWid: number | null = null;
+        if (embedded) {
+            embeddedWid = await prepareEmbeddedVlcWindow();
+            if (embeddedWid !== null) {
+                args.push(`--drawable-xid=${embeddedWid}`);
+                // Suppresses VLC's own Qt window/chrome: with a foreign
+                // drawable set, that window would otherwise still pop up
+                // (blank, since the video went elsewhere) alongside the
+                // embedded surface.
+                args.push('--intf=dummy');
+                // `--drawable-xid` is registered under the plain X11/XCB
+                // video output module, but VLC's default vout selection
+                // still tries the GL-accelerated path first (VA-API, then
+                // VDPAU), whose GPU-interop fails inside a reparented
+                // window and yields a broken render. Forcing plain X11
+                // output plus software decoding avoids every failing
+                // GPU-interop path; CPU decode cost is a non-issue on any
+                // modern desktop.
+                args.push('--vout=xcb_x11');
+                args.push('--avcodec-hw=none');
+                externalPlayerSessions.updateSession(session.id, {
+                    embedded: true,
+                });
+                activeEmbeddedVlcRcPort = rcPort > 0 ? rcPort : null;
+            }
+        }
+
         if (rcPort > 0) {
             args.push('--extraintf=rc');
             args.push(`--rc-host=127.0.0.1:${rcPort}`);
+        }
+
+        // IPTV streams (especially live) commonly hiccup mid-connection;
+        // without these VLC treats a dropped socket as end-of-stream and
+        // just stops. `--http-reconnect` retries the connection at the
+        // access layer, and the larger buffer gives brief drops more room
+        // to recover before playback catches up to the edge of the buffer.
+        args.push('--http-reconnect');
+        args.push('--network-caching=3000');
+        // `--repeat` is scoped to live content only: it re-plays the
+        // current item on EOF, the desired "reconnect" fallback for a
+        // channel, but would make a VOD/episode loop forever. The reuse
+        // path re-states this per item via the RC `repeat` command since a
+        // running process keeps whatever state this initial spawn set.
+        if (!contentInfo) {
+            args.push('--repeat');
         }
 
         if (effectiveUserAgent) {
@@ -367,8 +606,16 @@ export async function openVlcPlayer({
                 const proc = spawn(spawnSpec.command, spawnSpec.args, {
                     shell: false,
                     detached: !trackProcess,
-                    stdio: trackProcess ? ['ignore', 'pipe', 'pipe'] : 'ignore',
+                    // Always piped (not just for tracked/reused processes)
+                    // so every VLC spawn's own stdout/stderr reaches
+                    // ~/.iptvnator/logs/vlc.log for troubleshooting.
+                    stdio: ['ignore', 'pipe', 'pipe'],
                 });
+                getVlcLogger().write(
+                    `[${new Date().toISOString()}] spawn: ${
+                        spawnSpec.command
+                    } ${spawnSpec.args.join(' ')}`
+                );
 
                 proc.once('spawn', () => {
                     if (!closeRequested) {
@@ -482,6 +729,7 @@ export async function openVlcPlayer({
                         const output = data.toString().trim();
                         if (output) {
                             traceExternalPlayer('vlc stdout', { output });
+                            getVlcLogger().write(output);
                         }
                     });
                 }
@@ -491,6 +739,7 @@ export async function openVlcPlayer({
                         const output = data.toString().trim();
                         if (output) {
                             console.error('[VLC stderr]:', output);
+                            getVlcLogger().write(output);
                         }
                     });
                 }
@@ -529,6 +778,10 @@ export async function openVlcPlayer({
                             processSessionId,
                             `Failed to start VLC player: ${err.message}`
                         );
+                        if (embeddedWid !== null) {
+                            activeEmbeddedVlcRcPort = null;
+                        }
+                        void destroyEmbeddedVlcWindow(embeddedWid);
                         rejectSpawn(
                             buildPlayerStartError('VLC', err, vlcLaunchContext)
                         );
@@ -537,6 +790,9 @@ export async function openVlcPlayer({
 
                 proc.on('exit', (code) => {
                     traceExternalPlayer('vlc exited', { code });
+                    getVlcLogger().write(
+                        `[${new Date().toISOString()}] exit: code=${code}`
+                    );
                     const processSessionId = reusableVlcProcess.sessionIdFor(
                         proc,
                         session.id
@@ -577,6 +833,14 @@ export async function openVlcPlayer({
                         spawnVlc(retryArgs, true);
                         return;
                     }
+
+                    // Non-retry terminal exit (clean close or hard error):
+                    // the process is gone either way, so any window it drew
+                    // into is now orphaned.
+                    if (embeddedWid !== null) {
+                        activeEmbeddedVlcRcPort = null;
+                    }
+                    void destroyEmbeddedVlcWindow(embeddedWid);
 
                     if (code !== 0 && code !== null) {
                         console.error(

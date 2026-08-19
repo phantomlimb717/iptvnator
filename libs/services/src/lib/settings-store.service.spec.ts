@@ -289,6 +289,97 @@ describe('SettingsStore dashboard rail settings', () => {
     });
 });
 
+describe('SettingsStore embedded VLC sanitization', () => {
+    let storedSettings: Partial<Settings> | null;
+    let injector: Injector;
+    let storage: {
+        get: jest.Mock;
+        set: jest.Mock;
+    };
+    let originalElectron: Window['electron'] | undefined;
+
+    beforeEach(() => {
+        storedSettings = null;
+        storage = {
+            get: jest.fn(() => of(storedSettings)),
+            set: jest.fn(() => of(undefined)),
+        };
+        injector = Injector.create({
+            providers: [
+                SettingsStore,
+                { provide: StorageMap, useValue: storage },
+            ],
+        });
+        originalElectron = window.electron;
+    });
+
+    afterEach(() => {
+        window.electron = originalElectron as Window['electron'];
+    });
+
+    async function flushMicrotasks(): Promise<void> {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    it('reverts to the default player when embedded VLC is stored but unsupported', async () => {
+        storedSettings = { player: VideoPlayer.EmbeddedVlc };
+        window.electron = {
+            getEmbeddedVlcSupport: jest.fn().mockResolvedValue({
+                supported: false,
+                platform: 'linux',
+                reason: 'no X11',
+            }),
+        } as unknown as Window['electron'];
+        const store = injector.get(SettingsStore);
+
+        await store.loadSettings();
+        await flushMicrotasks();
+
+        expect(store.getSettings().player).toBe(VideoPlayer.VideoJs);
+    });
+
+    it('keeps embedded VLC selected when the environment reports support', async () => {
+        storedSettings = { player: VideoPlayer.EmbeddedVlc };
+        window.electron = {
+            getEmbeddedVlcSupport: jest
+                .fn()
+                .mockResolvedValue({ supported: true, platform: 'linux' }),
+        } as unknown as Window['electron'];
+        const store = injector.get(SettingsStore);
+
+        await store.loadSettings();
+        await flushMicrotasks();
+
+        expect(store.getSettings().player).toBe(VideoPlayer.EmbeddedVlc);
+    });
+
+    it('reverts when the desktop bridge has no getEmbeddedVlcSupport method', async () => {
+        storedSettings = { player: VideoPlayer.EmbeddedVlc };
+        window.electron = {} as unknown as Window['electron'];
+        const store = injector.get(SettingsStore);
+
+        await store.loadSettings();
+        await flushMicrotasks();
+
+        expect(store.getSettings().player).toBe(VideoPlayer.VideoJs);
+    });
+
+    it('leaves other players untouched and never probes support for them', async () => {
+        storedSettings = { player: VideoPlayer.VLC };
+        const getEmbeddedVlcSupport = jest.fn();
+        window.electron = {
+            getEmbeddedVlcSupport,
+        } as unknown as Window['electron'];
+        const store = injector.get(SettingsStore);
+
+        await store.loadSettings();
+        await flushMicrotasks();
+
+        expect(store.getSettings().player).toBe(VideoPlayer.VLC);
+        expect(getEmbeddedVlcSupport).not.toHaveBeenCalled();
+    });
+});
+
 describe('SettingsStore storage failure reporting', () => {
     let injector: Injector;
     let storage: {

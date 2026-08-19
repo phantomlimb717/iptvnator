@@ -43,6 +43,7 @@ interface PlayerLaunchPayload {
     readonly url: string;
     readonly ['user-agent']?: string;
     readonly contentInfo?: PlayerContentInfo;
+    readonly embedded?: boolean;
 }
 
 interface ErrorStatus {
@@ -216,7 +217,8 @@ export class ElectronService extends DataService {
                     data.origin ?? undefined,
                     data.contentInfo,
                     data.startTime,
-                    data.headers ?? undefined
+                    data.headers ?? undefined,
+                    data.embedded
                 )) as T;
             } catch (error: unknown) {
                 const errorMessage =

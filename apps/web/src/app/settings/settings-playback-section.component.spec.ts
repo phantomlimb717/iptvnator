@@ -88,7 +88,7 @@ describe('SettingsPlaybackSectionComponent', () => {
         ).toBeNull();
     });
 
-    it.each([VideoPlayer.MPV, VideoPlayer.VLC])(
+    it.each([VideoPlayer.MPV, VideoPlayer.VLC, VideoPlayer.EmbeddedVlc])(
         'labels the double-click option as external-player behavior when managed players are supported for %s',
         (player) => {
             fixture.componentRef.setInput('form', createForm(player));
@@ -314,6 +314,26 @@ describe('SettingsPlaybackSectionComponent', () => {
             VLC_PATH_DESCRIPTION
         );
         expect(queryByTestId('mpv-compatible-player-tip')).toBeNull();
+    });
+
+    it('shows VLC path/arguments/reuse settings for Embedded VLC too (same launch context as plain VLC)', () => {
+        fixture.componentRef.setInput(
+            'form',
+            createForm(VideoPlayer.EmbeddedVlc)
+        );
+        fixture.componentRef.setInput('isDesktop', true);
+        fixture.componentRef.setInput(
+            'supportsExternalPlayerPathSettings',
+            true
+        );
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.textContent).toContain(
+            VLC_PATH_DESCRIPTION
+        );
+        expect(
+            queryByTestId('vlc-player-arguments-setting')
+        ).not.toBeNull();
     });
 
     it('does not show external-player path guidance for embedded players', () => {

@@ -25,6 +25,20 @@ jest.mock('../app', () => ({
     },
 }));
 
+jest.mock('../services/app-log.service', () => ({
+    getVlcLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    getAppLogger: jest.fn(() => ({ write: jest.fn(), close: jest.fn() })),
+    installConsoleFileLogging: jest.fn(),
+}));
+
+jest.mock('./embedded-vlc-session', () => ({
+    destroyActiveEmbeddedVlcWindow: jest.fn(),
+    destroyEmbeddedVlcWindow: jest.fn(),
+    isEmbeddedVlcWindowActive: jest.fn(() => false),
+    prepareEmbeddedVlcWindow: jest.fn(),
+    setEmbeddedVlcBounds: jest.fn(),
+}));
+
 jest.mock('../services/store.service', () => ({
     VLC_PLAYER_ARGUMENTS: 'VLC_PLAYER_ARGUMENTS',
     VLC_PLAYER_PATH: 'VLC_PLAYER_PATH',
@@ -43,6 +57,10 @@ import {
     VLC_REUSE_INSTANCE,
     store,
 } from '../services/store.service';
+import {
+    destroyEmbeddedVlcWindow,
+    prepareEmbeddedVlcWindow,
+} from './embedded-vlc-session';
 import { externalPlayerSessions } from './external-player-runtime';
 import { externalPlayerProcessTeardownGate } from './external-player-process';
 import { openVlcPlayer, shutdownVlcSession } from './vlc-session.service';
@@ -159,6 +177,7 @@ describe('vlc-session.service process lifecycle', () => {
 
             expect(spawnMock).toHaveBeenCalledTimes(1);
             expect(rcWrites).toEqual([
+                'repeat on\n',
                 'clear\n',
                 'add https://example.com/two.m3u8 ' +
                     ':http-referrer=https://ref.example :meta-title=Second\n',
@@ -1237,7 +1256,7 @@ describe('vlc-session.service process lifecycle', () => {
             // Retry processes are never tracked for reuse.
             expect(spawnMock.mock.calls[1][2]).toMatchObject({
                 detached: true,
-                stdio: 'ignore',
+                stdio: ['ignore', 'pipe', 'pipe'],
             });
             expect(retryProc.unref).toHaveBeenCalled();
         });
@@ -1280,6 +1299,163 @@ describe('vlc-session.service process lifecycle', () => {
             retryProc.emit('spawn');
             const session = await openPromise;
             expect(session.status).toBe('opened');
+        });
+    });
+
+    describe('switching content replaces the previous session', () => {
+        it('kills the previous (non-reused) process and destroys its embedded window when new content starts', async () => {
+            (prepareEmbeddedVlcWindow as jest.Mock)
+                .mockResolvedValueOnce(4242)
+                .mockResolvedValueOnce(9999);
+
+            const firstProc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(firstProc);
+            const firstOpenPromise = openVlcPlayer({
+                title: 'First',
+                url: streamUrl,
+                embedded: true,
+            });
+            await waitForSpawnCallCount(1);
+            firstProc.emit('spawn');
+            const firstSession = await firstOpenPromise;
+            expect(firstSession.status).toBe('opened');
+
+            const secondProc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(secondProc);
+            const secondOpenPromise = openVlcPlayer({
+                title: 'Second',
+                url: 'https://example.com/two.m3u8',
+                embedded: true,
+            });
+            await waitForSpawnCallCount(2);
+            secondProc.emit('spawn');
+            const secondSession = await secondOpenPromise;
+
+            expect(firstProc.kill).toHaveBeenCalled();
+            expect(destroyEmbeddedVlcWindow).toHaveBeenCalledWith(4242);
+            expect(
+                externalPlayerSessions.getSession(firstSession.id)?.status
+            ).toBe('closed');
+            expect(secondSession.status).toBe('opened');
+            expect(externalPlayerSessions.getActiveSessionId()).toBe(
+                secondSession.id
+            );
+        });
+
+        it('does not kill the reused process when the next call reuses it', async () => {
+            mockStoreValues({
+                [VLC_PLAYER_PATH]: '/usr/bin/vlc',
+                [VLC_REUSE_INSTANCE]: true,
+            });
+            const proc = createMockChildProcess();
+            await openTrackedVlcInstance(proc);
+            installRcSocketMock('ack');
+
+            const session = await openVlcPlayer({
+                title: 'Second',
+                url: 'https://example.com/two.m3u8',
+            });
+
+            expect(spawnMock).toHaveBeenCalledTimes(1);
+            expect(proc.kill).not.toHaveBeenCalled();
+            expect(session.status).toBe('opened');
+        });
+    });
+
+    describe('embedded VLC cleanup', () => {
+        beforeEach(() => {
+            (prepareEmbeddedVlcWindow as jest.Mock).mockResolvedValue(4242);
+        });
+
+        it('destroys the embedded window when the session is explicitly closed', async () => {
+            const proc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(proc);
+            const openPromise = openVlcPlayer({
+                title: 'S',
+                url: streamUrl,
+                embedded: true,
+            });
+            await waitForSpawnCallCount(1);
+            proc.emit('spawn');
+            const session = await openPromise;
+
+            await externalPlayerSessions.closeSession(session.id);
+
+            expect(destroyEmbeddedVlcWindow).toHaveBeenCalledWith(4242);
+        });
+
+        it('destroys the embedded window on a clean process exit', async () => {
+            const proc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(proc);
+            const openPromise = openVlcPlayer({
+                title: 'S',
+                url: streamUrl,
+                embedded: true,
+            });
+            await waitForSpawnCallCount(1);
+            proc.emit('spawn');
+            await openPromise;
+
+            proc.emit('exit', 0);
+
+            expect(destroyEmbeddedVlcWindow).toHaveBeenCalledWith(4242);
+        });
+
+        it('destroys the embedded window on an unexpected exit code', async () => {
+            const proc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(proc);
+            const openPromise = openVlcPlayer({
+                title: 'S',
+                url: streamUrl,
+                embedded: true,
+            });
+            await waitForSpawnCallCount(1);
+            proc.emit('spawn');
+            await openPromise;
+
+            proc.emit('exit', 2);
+
+            expect(destroyEmbeddedVlcWindow).toHaveBeenCalledWith(4242);
+        });
+
+        it('does not destroy the window on a code-1 retry-triggering exit (the retry reuses it)', async () => {
+            const proc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(proc);
+            const openPromise = openVlcPlayer({
+                title: 'S',
+                url: streamUrl,
+                contentInfo: {
+                    contentXtreamId: 1,
+                    contentType: 'vod',
+                    playlistId: 'playlist-1',
+                },
+                embedded: true,
+            });
+            await waitForSpawnCallCount(1);
+            proc.emit('spawn');
+            await openPromise;
+
+            const retryProc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(retryProc);
+            proc.emit('exit', 1);
+            await waitForSpawnCallCount(2);
+
+            expect(destroyEmbeddedVlcWindow).not.toHaveBeenCalled();
+            // The retry still targets the same embedded window.
+            const retryArgs = spawnMock.mock.calls[1][1] as string[];
+            expect(retryArgs).toContain('--drawable-xid=4242');
+        });
+
+        it('destroys the embedded window on a non-retry start error', async () => {
+            const proc = createMockChildProcess();
+            spawnMock.mockReturnValueOnce(proc);
+            const openPromise = openVlcPlayer({ title: 'S', url: streamUrl, embedded: true });
+            await waitForSpawnCallCount(1);
+
+            proc.emit('error', new Error('boom'));
+
+            await expect(openPromise).rejects.toThrow();
+            expect(destroyEmbeddedVlcWindow).toHaveBeenCalledWith(4242);
         });
     });
 });

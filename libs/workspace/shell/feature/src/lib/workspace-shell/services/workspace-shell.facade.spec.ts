@@ -23,7 +23,10 @@ import {
     RuntimeCapabilitiesService,
     SettingsStore,
 } from '@iptvnator/services';
-import { PlaylistMeta } from '@iptvnator/shared/interfaces';
+import {
+    ExternalPlayerSession,
+    PlaylistMeta,
+} from '@iptvnator/shared/interfaces';
 import {
     WorkspaceShellContextDrawerService,
     WorkspaceStartupPreferencesService,
@@ -100,6 +103,10 @@ function createParseUrl(url: string): { queryParams: Record<string, unknown> } {
     return { queryParams };
 }
 
+async function flushEffects(): Promise<void> {
+    TestBed.flushEffects();
+}
+
 describe('WorkspaceShellFacade', () => {
     type PlaylistSignalMeta = PlaylistMeta & {
         serverUrl?: string;
@@ -116,6 +123,7 @@ describe('WorkspaceShellFacade', () => {
     let contextDrawer: { isOpen: jest.Mock };
     let playerCommands: {
         ensureEmbeddedMpvSupportLoaded: jest.Mock;
+        ensureEmbeddedVlcSupportLoaded: jest.Mock;
     };
     let router: {
         url: string;
@@ -158,9 +166,14 @@ describe('WorkspaceShellFacade', () => {
         isMacOS: boolean;
         supportsDownloads: boolean;
     };
+    let externalPlaybackVisibleSessionSignal: ReturnType<
+        typeof signal<ExternalPlayerSession | null>
+    >;
 
     beforeEach(() => {
         showDashboardSignal = signal(true);
+        externalPlaybackVisibleSessionSignal =
+            signal<ExternalPlayerSession | null>(null);
         runtime = {
             isElectron: true,
             isMacOS: true,
@@ -228,6 +241,7 @@ describe('WorkspaceShellFacade', () => {
         };
         playerCommands = {
             ensureEmbeddedMpvSupportLoaded: jest.fn(),
+            ensureEmbeddedVlcSupportLoaded: jest.fn(),
         };
         contextDrawer = { isOpen: jest.fn(() => false) };
 
@@ -269,7 +283,7 @@ describe('WorkspaceShellFacade', () => {
                     provide: PORTAL_EXTERNAL_PLAYBACK,
                     useValue: {
                         activeSession: signal(null),
-                        visibleSession: signal(null),
+                        visibleSession: externalPlaybackVisibleSessionSignal,
                         closeSession: jest.fn(),
                         dismissActiveSession: jest.fn(),
                     },
@@ -384,6 +398,113 @@ describe('WorkspaceShellFacade', () => {
 
         expect(facade.isElectron).toBe(false);
         expect(facade.isMacOS).toBe(false);
+    });
+
+    it('exposes embeddedVlcSession only for a VLC session with embedded rendering active', () => {
+        expect(facade.embeddedVlcSession()).toBeNull();
+
+        const baseSession: ExternalPlayerSession = {
+            id: 'session-1',
+            player: 'vlc',
+            status: 'playing',
+            title: 'Channel',
+            streamUrl: 'https://example.com/live.m3u8',
+            startedAt: '2026-03-07T10:00:00.000Z',
+            updatedAt: '2026-03-07T10:00:00.000Z',
+            canClose: true,
+        };
+
+        // Plain external VLC (own OS window) — not embedded.
+        externalPlaybackVisibleSessionSignal.set(baseSession);
+        expect(facade.embeddedVlcSession()).toBeNull();
+
+        // MPV can never be "embedded VLC" regardless of the flag.
+        externalPlaybackVisibleSessionSignal.set({
+            ...baseSession,
+            player: 'mpv',
+            embedded: true,
+        });
+        expect(facade.embeddedVlcSession()).toBeNull();
+
+        const embeddedSession: ExternalPlayerSession = {
+            ...baseSession,
+            embedded: true,
+        };
+        externalPlaybackVisibleSessionSignal.set(embeddedSession);
+        expect(facade.embeddedVlcSession()).toEqual(embeddedSession);
+    });
+
+    it('tracks isEmbeddedVlcOnOriginRoute against the route active when the session started', async () => {
+        const session: ExternalPlayerSession = {
+            id: 'session-1',
+            player: 'vlc',
+            status: 'playing',
+            title: 'Episode',
+            streamUrl: 'https://example.com/live.m3u8',
+            startedAt: '2026-03-07T10:00:00.000Z',
+            updatedAt: '2026-03-07T10:00:00.000Z',
+            canClose: true,
+            embedded: true,
+        };
+
+        // No session yet: never "on origin route".
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(false);
+
+        facade.currentUrl.set('/workspace/xtreams/pl-1/series/42');
+        externalPlaybackVisibleSessionSignal.set(session);
+        await flushEffects();
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(true);
+
+        // Navigating elsewhere (e.g. the sidebar's Series link) must not
+        // still report "on origin route" — this is what collapses the
+        // video's reserved screen space everywhere else, since the X11
+        // window it draws into has no idea a route changed underneath it.
+        facade.currentUrl.set('/workspace/xtreams/pl-1/series');
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(false);
+
+        // Navigating back to the exact originating URL restores it.
+        facade.currentUrl.set('/workspace/xtreams/pl-1/series/42');
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(true);
+    });
+
+    it('re-anchors the origin route only when the session identity actually changes', async () => {
+        const firstSession: ExternalPlayerSession = {
+            id: 'session-1',
+            player: 'vlc',
+            status: 'playing',
+            title: 'Episode 1',
+            streamUrl: 'https://example.com/e1.m3u8',
+            startedAt: '2026-03-07T10:00:00.000Z',
+            updatedAt: '2026-03-07T10:00:00.000Z',
+            canClose: true,
+            embedded: true,
+        };
+
+        facade.currentUrl.set('/workspace/xtreams/pl-1/series/42');
+        externalPlaybackVisibleSessionSignal.set(firstSession);
+        await flushEffects();
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(true);
+
+        // A position-poll-driven update to the SAME session (new object,
+        // same id) must not move the anchor even though the current route
+        // has since changed.
+        facade.currentUrl.set('/workspace/xtreams/pl-1/series');
+        externalPlaybackVisibleSessionSignal.set({
+            ...firstSession,
+            updatedAt: '2026-03-07T10:00:02.000Z',
+        });
+        await flushEffects();
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(false);
+
+        // A genuinely new session (different id, e.g. the next episode)
+        // re-anchors to wherever the route is now.
+        externalPlaybackVisibleSessionSignal.set({
+            ...firstSession,
+            id: 'session-2',
+            title: 'Episode 2',
+        });
+        await flushEffects();
+        expect(facade.isEmbeddedVlcOnOriginRoute()).toBe(true);
     });
 
     it('exposes the global active download count and derives activity when supported', () => {
@@ -1112,6 +1233,10 @@ describe('WorkspaceShellFacade', () => {
         expect(dialog.open).not.toHaveBeenCalled();
 
         resolveSupport();
+        // Promise.all (now waiting on both the MPV and VLC support probes)
+        // adds an extra microtask hop versus awaiting a single promise
+        // directly, so this needs one more flush than before.
+        await Promise.resolve();
         await Promise.resolve();
 
         expect(dialog.open).toHaveBeenCalledTimes(1);

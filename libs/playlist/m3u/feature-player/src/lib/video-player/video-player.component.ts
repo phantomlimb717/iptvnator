@@ -1299,8 +1299,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     private isExternalPlayer(
         player: VideoPlayer | null | undefined
-    ): player is VideoPlayer.MPV | VideoPlayer.VLC {
-        return player === VideoPlayer.MPV || player === VideoPlayer.VLC;
+    ): player is VideoPlayer.MPV | VideoPlayer.VLC | VideoPlayer.EmbeddedVlc {
+        return (
+            player === VideoPlayer.MPV ||
+            player === VideoPlayer.VLC ||
+            player === VideoPlayer.EmbeddedVlc
+        );
     }
 
     private isTerminalExternalSession(

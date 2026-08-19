@@ -10,7 +10,10 @@ import {
 } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
-import { ExternalPlaybackDockComponent } from '@iptvnator/ui/components';
+import {
+    EmbeddedVlcViewportComponent,
+    ExternalPlaybackDockComponent,
+} from '@iptvnator/ui/components';
 import { EmbeddedMpvOverlayVisibilityService } from '@iptvnator/ui/playback';
 import {
     PlaylistDropOverlayComponent,
@@ -34,6 +37,7 @@ import { WorkspaceShellContextDrawerService } from '@iptvnator/workspace/shell/u
     selector: 'app-workspace-shell',
     imports: [
         CdkTrapFocus,
+        EmbeddedVlcViewportComponent,
         ExternalPlaybackDockComponent,
         TranslatePipe,
         PlaylistDropOverlayComponent,

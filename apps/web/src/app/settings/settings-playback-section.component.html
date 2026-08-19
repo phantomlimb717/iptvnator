@@ -344,7 +344,7 @@
     }
 
     @if (
-        supportsExternalPlayerPathSettings() && form().value.player === 'vlc'
+        supportsExternalPlayerPathSettings() && isVlcPlayerFamilySelected()
     ) {
         <div class="setting-item">
             <div class="setting-item__meta">
